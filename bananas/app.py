@@ -338,6 +338,9 @@ class BananasApp:
                 text = "Sorry, I couldn't reach Claude Code just now."
                 await sentences.put(text)
                 m.session = self._live_session()   # fresh process next time
+                # The new process has no memory of this call, so send it the whole transcript and memory again.
+                m.last_sent_utterance = 0
+                m.memory_sent = False
             finally:
                 await sentences.put(None)
             await speaker_task
