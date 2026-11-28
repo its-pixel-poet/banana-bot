@@ -7,7 +7,7 @@
 import { createInterface } from 'node:readline';
 import { PassThrough } from 'node:stream';
 import {
-  ChannelType, Client, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder,
+  ChannelType, Client, Events, GatewayIntentBits, MessageFlags, PermissionFlagsBits, SlashCommandBuilder,
 } from 'discord.js';
 import {
   AudioPlayerStatus, EndBehaviorType, NoSubscriberBehavior, StreamType, VoiceConnectionStatus,
@@ -164,6 +164,14 @@ async function join(interaction) {
   if (active && active.voiceChannelId === voice.id) return { error: "I'm already in your channel." };
   if (active) await leave();
 
+  // Without these Discord never answers the join, which only shows up as a timeout ("operation was aborted").
+  const perms = voice.permissionsFor(voice.guild.members.me);
+  const missing = ['ViewChannel', 'Connect', 'Speak'].filter((p) => !perms?.has(PermissionFlagsBits[p]));
+  if (missing.length) {
+    return { error: `I can't join **${voice.name}**: I'm missing the ${missing.join(', ')} permission there. Give the Bananas role those permissions in the channel settings, or use another voice channel.` };
+  }
+  if (voice.full && !perms.has(PermissionFlagsBits.MoveMembers)) return { error: `**${voice.name}** is full.` };
+
   const connection = joinVoiceChannel({
     channelId: voice.id,
     guildId: voice.guild.id,
@@ -174,8 +182,10 @@ async function join(interaction) {
   try {
     await entersState(connection, VoiceConnectionStatus.Ready, 20_000);
   } catch (e) {
+    const stuck = connection.state.status;
+    log('voice join timed out in state', stuck);
     connection.destroy();
-    return { error: `Couldn't connect to voice: ${e.message}` };
+    return { error: `Couldn't connect to voice (stuck at "${stuck}"): ${e.message}. Try /bananas join again.` };
   }
   const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Play } });
   connection.subscribe(player);
