@@ -1,0 +1,9 @@
+# A short pretend meeting between two made-up founders. Run: python -m bananas simulate examples/sample-meeting.txt
+Asha: Okay so the real question today is how we price the video packages.
+Ravi: I spoke to Neha Kapoor from that bakery chain, her number is 98765 43210, she wants three reels a month.
+Asha: She said her budget is around fifteen thousand rupees a month.
+Ravi: Each reel takes us about six hours including edits.
+Asha: Bananas, what do you think, should we do a monthly retainer or charge per reel?
+Ravi: Okay let's go with a retainer of fifteen thousand for three reels, two revisions each.
+Asha: I'll send Neha the proposal by Friday.
+Ravi: Bananas, share your view.

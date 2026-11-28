@@ -1,0 +1,28 @@
+# ---- Private: never commit. Your company's details, notes and transcripts live only on your PC. ----
+brain/
+data/
+*.db
+*.db-*
+*.sqlite
+config.toml
+.env
+*.zip
+
+# Models (downloaded by setup)
+models/
+
+# Audio (Bananas never saves audio, but just in case)
+*.wav
+*.mp3
+*.m4a
+*.mp4
+
+# Tooling
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+.DS_Store
+.claude/settings.local.json
