@@ -78,6 +78,7 @@ Everything about the agent lives in `brain\`, which is created on first setup an
 | `agent\expertise.md` | What it knows well |
 | `agent\meeting-style.md` | How it talks in calls (short, spoken sentences) |
 | `context\company-brief.md` | The facts about your business. Fill it in, or run the onboarding interview |
+| `keep-terms.txt` | Your company and product names, so they are never redacted |
 | `.claude\skills\<name>\SKILL.md` | Skills. Drop in a new folder to teach it something; skills from the internet in the same format work |
 | `.claude\agents\*.md` | Specialist helpers (finance, growth, market, devil's advocate) for working with Bananas directly in Claude Code |
 

@@ -90,7 +90,7 @@ class BananasApp:
             self._schedule_minutes(int(row["id"]), delay=30)
 
     def _new_redactor(self) -> Redactor:
-        return Redactor(self.s.spacy_model, keep_terms=self.s.keep_terms, always_redact=self.s.always_redact)
+        return Redactor(self.s.spacy_model, keep_terms=self._keep_terms(), always_redact=self.s.always_redact)
 
     def _live_session(self) -> ClaudeSession:
         return ClaudeSession(command=self.claude_cmd, cwd=self.s.brain_dir, mcp_config=self.mcp_config,
@@ -163,6 +163,16 @@ class BananasApp:
         await self.out.play_chunk(notice_id, pcm)
         await self.out.play_end(notice_id)
 
+    def _keep_terms(self) -> list[str]:
+        """Terms never redacted: config.toml's keep_terms plus brain/keep-terms.txt (one per line), so a
+        company's own names (business, products) travel with its private brain folder."""
+        terms = list(self.s.keep_terms)
+        f = self.s.brain_dir / "keep-terms.txt"
+        if f.exists():
+            terms += [t.strip() for t in f.read_text(encoding="utf-8").splitlines()
+                      if t.strip() and not t.startswith("#")]
+        return terms
+
     def _update_members(self, members: list[dict]) -> None:
         m = self.meeting
         if not m:
@@ -176,7 +186,7 @@ class BananasApp:
                 m.redactor.keep(mem["name"])
                 self.store.add_participant(m.id, mem["id"], mem["name"])
         if self.transcriber:
-            self.transcriber.set_hotwords(["Bananas", *self.s.keep_terms, *m.participants.values()])
+            self.transcriber.set_hotwords(["Bananas", *self._keep_terms(), *m.participants.values()])
         if joined_late and m.text_channel_id and self.loop:
             # People who join mid-call didn't hear the notice, so tell them too.
             self.loop.create_task(self.out.post(

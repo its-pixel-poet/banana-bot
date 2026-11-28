@@ -17,7 +17,7 @@ brain_dir = "brain"
 wake_words = ["bananas", "banana", "hey bananas", "ok bananas"]
 # Names and terms that are never redacted (business names, products, nicknames).
 # Discord names of everyone in the call are kept automatically.
-keep_terms = ["Bananas"]   # e.g. ["Bananas", "Your Company", "Your Product"]
+keep_terms = ["Bananas"]   # company and product names go in brain/keep-terms.txt
 
 [claude]
 # Path to the Claude Code command. Leave empty to find "claude" on your PATH.
