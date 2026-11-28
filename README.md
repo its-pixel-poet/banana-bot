@@ -76,6 +76,27 @@ the `onboarding-interview` skill.
 
 Settings such as the wake words, Claude models, language and voice are in `config.toml`.
 
+## The dashboard
+
+When `start.bat` runs, Bananas opens a page in your browser at `http://127.0.0.1:8766`. It's served
+by Bananas itself, reads the same local database, and only this PC can open it.
+
+- **Meetings:** every meeting with its notes (summary, decisions, action items, open questions,
+  Bananas' take) next to the full transcript with speakers and times. Find text in a transcript,
+  hide or show speakers, and click a decision's quote to jump to where it was said. Live meetings
+  update as people talk.
+- **Search:** every word you type has to appear in the line; it covers transcripts and notes.
+- **Action items:** everything still open across all meetings, by owner. Tick items off when done.
+- **Mind map:** what Bananas knows about each part of the business (from the company brief and the
+  meetings), with a 0-100 score per area so you can see where it's thin.
+- **Export:** a meeting's notes, or notes plus transcript, as a Markdown file, or copied to paste
+  into Google Docs, Notion or an email.
+- **Controls** (while the bot runs): turn the live transcript in Discord on or off, end the
+  meeting, or retry minutes that failed.
+
+To browse past meetings without starting the bot, double-click `dashboard.bat`. Turn it off, change
+the port, or stop it opening the browser under `[dashboard]` in `config.toml`.
+
 ## Where your data lives
 
 | What | Where | Leaves your PC? |
@@ -85,6 +106,7 @@ Settings such as the wake words, Claude models, language and voice are in `confi
 | Redacted text of the meeting | Sent to Claude Code when you ask a question and for the minutes | Yes, to Anthropic, under your Claude account |
 | Transcript lines, answers and minutes | Posted in your Discord text channel | Yes, to your Discord server |
 | Your company brief and persona | `brain\` | Only as part of what Claude Code reads |
+| The dashboard | Served from this PC on `127.0.0.1` only; other devices and web pages can't reach it | Never |
 
 `brain\`, `data\`, `models\`, `config.toml` and `.env` are git-ignored, so they never end up in a
 repository, even if you fork this one.
@@ -119,6 +141,7 @@ start.bat                      start Bananas (same as: .venv\Scripts\python -m b
 .venv\Scripts\python -m bananas say "Hello"  test the voice (writes data\say.wav)
 .venv\Scripts\python -m bananas download     download the models again
 .venv\Scripts\python -m bananas minutes      write minutes for meetings still waiting
+dashboard.bat                  only the dashboard, to browse past meetings (python -m bananas dashboard)
 ```
 
 ## Development

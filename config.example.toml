@@ -59,3 +59,11 @@ data_dir = "data"
 [mcp]
 # Local port for the MCP server that Claude Code uses to look things up. Localhost only.
 port = 8765
+
+[dashboard]
+# A page for reviewing meetings, transcripts and notes, served by Bananas on this PC only
+# (http://127.0.0.1:8766). Nothing outside this computer can open it.
+enabled = true
+port = 8766
+# Open it in your browser when Bananas starts.
+open_browser = true

@@ -6,6 +6,7 @@
   python -m bananas say TEXT   speak TEXT with the Piper voice into a .wav file
   python -m bananas download   fetch the speech, voice and redaction models
   python -m bananas minutes    write minutes for meetings still waiting (e.g. after a usage limit)
+  python -m bananas dashboard  only the dashboard (browse past meetings without starting the bot)
 """
 
 from __future__ import annotations
@@ -52,6 +53,9 @@ async def _run(settings) -> None:
     bridge = Bridge(settings.app_dir / "bridge", settings.discord_token, settings.text_channel)
     app = BananasApp(settings, bridge, transcriber=transcriber, speaker=speaker)
     await app.start_background()
+    from .dashboard import start_dashboard
+
+    dashboard = await start_dashboard(settings, app.store, app)
     stopped = asyncio.Event()
 
     async def on_event(ev: dict) -> None:
@@ -63,6 +67,8 @@ async def _run(settings) -> None:
     try:
         await stopped.wait()
     finally:
+        if dashboard:
+            await dashboard.stop()
         await app.shutdown()
         await bridge.shutdown()
 
@@ -141,6 +147,7 @@ def main() -> None:
     say.add_argument("text")
     sub.add_parser("minutes", help="write minutes for meetings still waiting")
     sub.add_parser("download", help="download the speech, voice and redaction models")
+    sub.add_parser("dashboard", help="open the meetings dashboard without starting the bot")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
 
@@ -171,6 +178,10 @@ def main() -> None:
             asyncio.run(_minutes(settings))
         elif cmd == "download":
             sys.exit(_download(settings))
+        elif cmd == "dashboard":
+            from .dashboard import run_standalone
+
+            asyncio.run(run_standalone(settings))
     except KeyboardInterrupt:
         print("\nBananas stopped.")
 
