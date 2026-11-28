@@ -40,31 +40,20 @@ resets (or run `/bananas minutes`).
 
 ## Install on Windows
 
-You need: Windows 10/11, about 6 GB of free disk, and ideally an NVIDIA GPU (an RTX 3060 is plenty;
-without one Bananas uses the CPU and a smaller model).
+**Full step-by-step guide: [docs/SETUP.md](docs/SETUP.md)**. It covers creating the Discord bot, with
+links to Discord's official docs, then setup, the first run and troubleshooting.
 
-1. **Download Bananas.** Click the green **Code** button on this page, then **Download ZIP**, and
-   unzip it somewhere like `C:\Bananas`. (Or `git clone` it.)
-2. **Create the Discord bot** (5 minutes, free):
-   1. Go to <https://discord.com/developers/applications> and click **New Application**. Name it Bananas.
-   2. Open the **Bot** tab and click **Reset Token**. Copy the token and keep it for step 3.
-   3. Open **OAuth2 → URL Generator**. Tick **bot** and **applications.commands**. Under bot
-      permissions tick **View Channels, Send Messages, Connect, Speak, Use Voice Activity**.
-   4. Open the generated URL and add the bot to your server.
-   5. Optional: create a text channel called `#bananas` for transcripts and minutes.
-3. **Run setup.** Double-click **`setup.bat`**. It installs and checks everything:
-   - Python 3.12, Node.js and Claude Code (through winget and npm) if you don't have them,
-     and walks you through logging in to Claude Code
-   - The Python packages, plus NVIDIA's CUDA libraries if you have a GPU (no CUDA install needed)
-   - The Discord voice bridge
-   - The Whisper speech model, the Piper voice and the spaCy redaction model (about 2 GB)
-   - Your settings: it asks for the bot token and saves it in `.env`
-   - Your private `brain\` folder, created from `brain-template\`
-   - A final check (`python -m bananas doctor`) that tests every part, including a test message to Claude Code
-4. **Start it.** Double-click **`start.bat`**, then type `/bananas join` in Discord.
+The short version:
 
-Setup is safe to run again at any time. If you already have a brain folder from someone, add it
-with `setup.bat -Brain C:\path\to\brain.zip`.
+1. **Download** this repo (green **Code** button, then **Download ZIP**) and unzip it, e.g. to `C:\Bananas`.
+2. **Double-click `setup.bat`.** It detects what you already have and installs only what's missing:
+   Python, Node.js, Claude Code (and your Claude login), the Python and Node packages, NVIDIA GPU
+   support, and the Whisper, Piper and redaction models (about 2 GB). It's safe to run again.
+3. **Create the Discord bot when setup asks.** Discord doesn't allow creating bots automatically,
+   so setup opens the [Developer Portal](https://discord.com/developers/applications) and walks you
+   through it. It takes about 2 minutes. Setup checks the token with Discord, then opens the invite
+   page with the right permissions already filled in.
+4. **Double-click `start.bat`**, join a voice channel and type `/bananas join`.
 
 ## Make Bananas yours
 
