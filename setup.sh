@@ -20,8 +20,10 @@ if command -v nvidia-smi >/dev/null; then .venv/bin/python -m pip install -r req
 if ! grep -qE '^DISCORD_TOKEN=\S+' .env 2>/dev/null; then
   echo "Paste your Discord bot token (see README). It stays in .env on this computer:"
   read -rs TOKEN
-  printf '# Discord bot token. Private: never commit this file.\nDISCORD_TOKEN=%s\n' "$TOKEN" > .env
+  umask 077
+  printf '# Private: never commit or share this file.\nDISCORD_TOKEN=%s\n# Discord server IDs allowed to use Bananas (comma-separated). If empty, Bananas only answers\n# while it is in exactly one server.\nBANANAS_SERVERS=\n' "$TOKEN" > .env
 fi
+chmod 600 .env 2>/dev/null || true
 [ -f brain/CLAUDE.md ] || cp -R brain-template brain
 
 .venv/bin/python -m bananas download || echo "Some models didn't download; they'll download on first start."

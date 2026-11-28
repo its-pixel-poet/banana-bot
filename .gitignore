@@ -6,6 +6,14 @@ data/
 *.sqlite
 config.toml
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+credentials*.json
+brain-backup-*/
+brain-import/
 *.zip
 
 # Models (downloaded by setup)

@@ -62,7 +62,7 @@ Discord's own guide for this is
 3. **Privileged Gateway Intents:** leave all three switched **off**. Bananas only needs the
    standard *Guilds* and *Voice States* events, which don't need switching on.
    ([What intents are](https://discord.com/developers/docs/events/gateway#gateway-intents).)
-4. Optional: switch **Public Bot** off, so only you can add it to servers.
+4. Recommended: switch **Public Bot** off, so only you can add it to servers.
 
 ### 2c. Invite the bot to your server
 
@@ -158,6 +158,7 @@ Logs are in `data\logs\bananas.log`.
 | "Python/Node.js was installed but isn't on PATH yet" | Close the window and double-click `setup.bat` again. Windows only picks up new programs in new windows. |
 | Setup says the token isn't valid | Copy it again from the Developer Portal: **Bot**, **Reset Token**, **Copy**. Copy the token itself, not the Application ID or Public Key from General Information. |
 | `/bananas` doesn't show up in Discord | Wait a minute and restart Discord. Check that the bot appears in your server's member list. If it doesn't, invite it again (section 2c) and make sure **applications.commands** is ticked. |
+| "Bananas is not enabled in this server" | For privacy, Bananas only answers in the servers setup saw it in. Run `setup.bat` again after inviting it to a new server, or add the server ID to `BANANAS_SERVERS` in `.env` (comma-separated). |
 | Bananas can't join the voice channel | The bot needs **Connect** and **Speak** in that channel. Check the channel's permissions, or re-invite with the permissions in section 2c. |
 | Bananas joins but never writes anything | Check the start window for errors. Make sure people aren't muted and that "Bananas" can see the channel. Run `doctor`: the GPU and Whisper lines should be OK. |
 | "Whisper could not use the GPU" in the log | Update your NVIDIA driver from [nvidia.com/drivers](https://www.nvidia.com/en-us/drivers/), then run setup again. Bananas uses the CPU in the meantime. |

@@ -170,8 +170,8 @@ function Check-Token($t) {
     try {
         $app = Invoke-RestMethod -Uri "https://discord.com/api/v10/oauth2/applications/@me" -Headers @{ Authorization = "Bot $t" } -TimeoutSec 20
         $guilds = Invoke-RestMethod -Uri "https://discord.com/api/v10/users/@me/guilds" -Headers @{ Authorization = "Bot $t" } -TimeoutSec 20
-        $count = ($guilds | Measure-Object).Count
-        return @{ ok = $true; id = $app.id; name = $app.name; guilds = $count }
+        $ids = @($guilds | ForEach-Object { $_.id } | Where-Object { $_ })
+        return @{ ok = $true; id = $app.id; name = $app.name; guilds = $ids.Count; ids = $ids }
     } catch {
         $code = $null
         try { $code = [int]$_.Exception.Response.StatusCode } catch {}
@@ -185,6 +185,20 @@ function Invite-Bot($appId) {
     Write-Host "      (If it doesn't open: $url)"
     Start-Process $url
     Read-Host "      Press Enter once the bot is in your server" | Out-Null
+}
+
+function Write-Env($t, $servers) {
+    # .env holds secrets and stays on this PC (git-ignored). Only the current user can read it.
+    $text = "# Private: never commit or share this file.`r`nDISCORD_TOKEN=$t`r`n"
+    $text += "# Discord server IDs allowed to use Bananas (comma-separated). Filled in by setup.`r`nBANANAS_SERVERS=$servers`r`n"
+    Set-Content -Path ".env" -Value $text -Encoding ASCII -NoNewline
+    try {
+        $acl = Get-Acl ".env"
+        $acl.SetAccessRuleProtection($true, $false)
+        $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($me, "FullControl", "Allow")))
+        Set-Acl ".env" $acl
+    } catch { Warn "Couldn't restrict .env to your user ($($_.Exception.Message)). It still works." }
 }
 
 $token = ""
@@ -215,18 +229,28 @@ if (-not $token) {
         $token = $entered
     }
     if ($token) {
-        Set-Content -Path ".env" -Value "# Discord bot token. Private: never commit this file.`r`nDISCORD_TOKEN=$token" -Encoding ASCII
+        Write-Env $token ""
         if ($check.ok) { Ok "Token works (bot: $($check.name)). Saved to .env" } else { Ok "Saved to .env" }
     }
 }
 if ($token -and $check -and $check.ok) {
-    if ($check.guilds -eq 0) { Invite-Bot $check.id }
+    $invited = $false
+    if ($check.guilds -eq 0) { Invite-Bot $check.id; $invited = $true }
     else {
         Ok "The bot is already in $($check.guilds) server(s)"
         $more = Read-Host "      Add it to another server too? (y/N)"
-        if ($more -match "^[yY]") { Invite-Bot $check.id }
+        if ($more -match "^[yY]") { Invite-Bot $check.id; $invited = $true }
     }
-}
+    if ($invited) { $check = Check-Token $token }
+    # Lock Bananas to the servers it is in now, so nobody can use it from a server you didn't choose.
+    $current = ""
+    if ((Get-Content ".env" -Raw) -match "BANANAS_SERVERS=([0-9,]+)") { $current = $Matches[1] }
+    $ids = @($current.Split(",") | Where-Object { $_ }) + @($check.ids) | Select-Object -Unique
+    $servers = ($ids | Where-Object { $_ }) -join ","
+    if ($servers -ne $current -or -not ((Get-Content ".env" -Raw) -match "BANANAS_SERVERS=")) { Write-Env $token $servers }
+    if ($servers) { Ok "Bananas will only answer in these server IDs: $servers (BANANAS_SERVERS in .env)" }
+    Write-Host "      Tip: in the Developer Portal's Bot tab, switch 'Public Bot' off so only you can add it to servers."
+} elseif ($token -and -not ((Get-Content ".env" -Raw) -match "BANANAS_SERVERS=")) { Write-Env $token "" }
 
 if ($Brain) {
     if (-not (Test-Path $Brain)) { Fail "Brain file $Brain not found." }

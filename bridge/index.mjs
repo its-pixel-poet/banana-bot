@@ -16,6 +16,14 @@ import {
 import prism from 'prism-media';
 
 const TOKEN = process.env.DISCORD_TOKEN;
+// Servers allowed to use Bananas (comma-separated IDs in .env). Meeting data is private, so with no
+// list Bananas only answers while it is in exactly one server.
+const ALLOWED_SERVERS = (process.env.BANANAS_SERVERS || '').split(',').map((s) => s.trim()).filter(Boolean);
+function serverAllowed(guildId) {
+  if (!guildId) return false;
+  if (ALLOWED_SERVERS.length) return ALLOWED_SERVERS.includes(guildId);
+  return client.guilds.cache.size <= 1;
+}
 const TEXT_CHANNEL_NAME = (process.env.BANANAS_TEXT_CHANNEL || 'bananas').replace(/^#/, '');
 const SILENCE_MS = Number(process.env.BANANAS_SILENCE_MS || 700);
 const MAX_UTTERANCE_S = Number(process.env.BANANAS_MAX_UTTERANCE_S || 20);
@@ -229,6 +237,14 @@ client.on(Events.GuildCreate, (guild) => guild.commands.set([command.toJSON()]).
 
 client.on(Events.InteractionCreate, async (interaction) => {
   if (!interaction.isChatInputCommand() || interaction.commandName !== 'bananas') return;
+  if (!serverAllowed(interaction.guildId)) {
+    log('command refused in server', interaction.guildId);
+    await interaction.reply({
+      content: 'Bananas is not enabled in this server. Its owner can add this server ID to BANANAS_SERVERS in .env.',
+      flags: MessageFlags.Ephemeral,
+    }).catch(() => {});
+    return;
+  }
   const sub = interaction.options.getSubcommand();
   const req = `r${++reqCounter}`;
   try {
