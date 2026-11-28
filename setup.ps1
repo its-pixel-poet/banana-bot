@@ -87,6 +87,9 @@ else {
 
 # ---------------------------------------------------------------- 3. Claude Code and its login
 Step 3 "Claude Code (uses your own Claude login, no API key)"
+# The native installer (and the Claude desktop app) put claude.exe in ~\.local\bin, which is often not on PATH.
+$localBin = Join-Path $env:USERPROFILE ".local\bin"
+if (-not (Have "claude") -and (Test-Path (Join-Path $localBin "claude.exe"))) { $env:Path = "$localBin;$env:Path" }
 if (Have "claude") { Ok ("Found Claude Code " + (claude --version) + ", not installing it again") }
 else {
     Write-Host "      Installing Claude Code..."
@@ -168,8 +171,10 @@ else { Ok "config.toml already exists, kept as is" }
 $BotPermissions = 1024 + 2048 + 65536 + 1048576 + 2097152 + 33554432
 function Check-Token($t) {
     try {
-        $app = Invoke-RestMethod -Uri "https://discord.com/api/v10/oauth2/applications/@me" -Headers @{ Authorization = "Bot $t" } -TimeoutSec 20
-        $guilds = Invoke-RestMethod -Uri "https://discord.com/api/v10/users/@me/guilds" -Headers @{ Authorization = "Bot $t" } -TimeoutSec 20
+        # Discord refuses some endpoints (403) for PowerShell's default User-Agent, so send the one it asks bots to use.
+        $ua = "DiscordBot (https://github.com/its-pixel-poet/banana-bot, 1.0)"
+        $app = Invoke-RestMethod -Uri "https://discord.com/api/v10/oauth2/applications/@me" -Headers @{ Authorization = "Bot $t" } -UserAgent $ua -TimeoutSec 20
+        $guilds = Invoke-RestMethod -Uri "https://discord.com/api/v10/users/@me/guilds" -Headers @{ Authorization = "Bot $t" } -UserAgent $ua -TimeoutSec 20
         $ids = @($guilds | ForEach-Object { $_.id } | Where-Object { $_ })
         return @{ ok = $true; id = $app.id; name = $app.name; guilds = $ids.Count; ids = $ids }
     } catch {
