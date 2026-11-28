@@ -50,7 +50,7 @@ def cuda_available() -> bool:
 class Transcriber:
     def __init__(self, device: str = "auto", gpu_model: str = "large-v3-turbo",
                  cpu_model: str = "small", language: str | None = None,
-                 download_root: str | None = None) -> None:
+                 download_root: str | None = None, beam_size: int = 5) -> None:
         from faster_whisper import WhisperModel
 
         use_gpu = device == "cuda" or (device == "auto" and cuda_available())
@@ -70,6 +70,7 @@ class Transcriber:
             self.model = WhisperModel(cpu_model, device="cpu", compute_type="int8", download_root=download_root)
         log.info("Whisper ready in %.1fs", time.time() - t)
         self.language = language
+        self.beam_size = beam_size
         self.hotwords = "Bananas"
 
     def set_hotwords(self, words: list[str]) -> None:
@@ -82,7 +83,7 @@ class Transcriber:
         segments, _info = self.model.transcribe(
             pcm16k,
             language=self.language,
-            beam_size=1,
+            beam_size=self.beam_size,
             vad_filter=True,
             vad_parameters={"min_silence_duration_ms": 500},
             condition_on_previous_text=False,

@@ -3,6 +3,7 @@ faster-whisper==1.2.1
 presidio-analyzer==2.2.366
 spacy==3.8.18
 piper-tts==1.8.0
+kokoro-onnx==0.6.1
 mcp==2.3.0
 uvicorn==0.55.0
 pydantic==2.14.4

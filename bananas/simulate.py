@@ -62,9 +62,9 @@ async def simulate(settings, script: str, voice: bool = True, model: str | None 
         settings.minutes_model = model
     speaker = None
     if voice:
-        from .tts import Speaker
+        from .tts import load_speaker
 
-        speaker = Speaker(settings.models_dir, settings.piper_voice, settings.length_scale)
+        speaker = load_speaker(settings)
     out = ConsoleOutput(settings.data_dir / "simulate")
     app = BananasApp(settings, out, speaker=speaker)
     await app.start_background()

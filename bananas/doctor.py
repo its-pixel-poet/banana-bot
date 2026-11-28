@@ -57,12 +57,21 @@ def doctor(settings, skip_claude: bool = False) -> int:
         good &= _line(False, "Redaction", f"{exc}. Run: python -m spacy download {settings.spacy_model}")
 
     try:
-        from .tts import Speaker
+        import time as _time
 
-        Speaker(settings.models_dir, settings.piper_voice).to_discord("Test.")
-        good &= _line(True, "Voice (Piper)", settings.piper_voice)
+        from .tts import load_speaker
+
+        speaker = load_speaker(settings)
+        t0 = _time.perf_counter()
+        speaker.to_discord("Charging per project makes sense for agency work.")
+        ms = int((_time.perf_counter() - t0) * 1000)
+        if settings.tts_engine == "kokoro" and not speaker.label.startswith("Kokoro"):
+            good &= _line(False, "Voice", f"Kokoro didn't load, using the backup {speaker.label}. "
+                                          "Run setup again to download it (see the log for why).")
+        else:
+            good &= _line(True, "Voice", f"{speaker.label}, offline ({ms} ms for one sentence)")
     except Exception as exc:
-        good &= _line(False, "Voice (Piper)", str(exc))
+        good &= _line(False, "Voice", str(exc))
 
     try:
         from .brain import ClaudeSession, find_claude

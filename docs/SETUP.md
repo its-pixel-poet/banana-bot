@@ -83,8 +83,8 @@ Discord's reference pages, if you want the details:
 
 ### 2d. Optional: a text channel for Bananas
 
-Create a text channel called `#bananas`. Bananas posts the live transcript, its answers and the
-minutes there. Without it, Bananas posts in whichever channel you type `/bananas join` in.
+Create a text channel called `#bananas`. Bananas posts its answers and the minutes there (and the live transcript, if you turn it on with
+`/bananas transcript on`). Without it, Bananas posts in whichever channel you type `/bananas join` in.
 You can change the name in `config.toml` (`text_channel`).
 
 ## 3. Run setup
@@ -104,7 +104,7 @@ safe to run again.
 | 5. GPU | If you have an NVIDIA card, installs the CUDA libraries Whisper needs (no separate CUDA install) | Nothing |
 | 6. Discord bridge | Installs the Node packages that connect to Discord voice | Nothing |
 | 7. Settings | Creates `config.toml`, asks for the bot token, checks it with Discord, opens the invite page if the bot isn't in a server yet, and creates your private `brain` folder | Follow section 2, paste the token, authorize the bot |
-| 8. Models | Downloads the Whisper speech model, the Piper voice and the spaCy redaction model (about 2 GB the first time) | Wait |
+| 8. Models | Downloads the Whisper speech model, the Kokoro voice (plus Piper as a backup) and the spaCy redaction model (about 2.5 GB the first time). After this, Bananas runs offline apart from Discord and Claude | Wait |
 | 9. Check | Runs `bananas doctor`, which tests every part, including a short test message to Claude Code | Look for any **FAIL** lines (see [Troubleshooting](#6-troubleshooting)) |
 
 Setup options (run them from a terminal in the Bananas folder):
@@ -125,7 +125,8 @@ setup tells you which program to install by hand.
    The `/bananas` command can take a minute to appear the very first time.
 3. Bananas joins and announces, in the text channel and out loud, that it's transcribing.
    Make sure everyone in the call is OK with that.
-4. Talk normally. Your lines appear in `#bananas` as you speak.
+4. Talk normally. Bananas saves every line on your PC but doesn't post them, so the channel stays clean.
+   To watch the transcript live while testing, type `/bananas transcript on` (and `off` to hide it again).
 5. Try it: say "**Bananas, what do you think about** charging per project?" It answers out loud in
    a few seconds and posts the answer as text.
 6. When you're done, type `/bananas leave` (or everyone leaves). The minutes appear in `#bananas`

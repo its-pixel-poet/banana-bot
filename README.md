@@ -4,7 +4,7 @@
 what, answers out loud when you ask ("Bananas, should we do retainers?"), and posts the minutes
 when the call ends: summary, decisions, action items and open questions.
 
-- **Runs on your own PC.** Speech-to-text (Whisper) and the voice (Piper) run locally. No audio is ever saved.
+- **Runs on your own PC.** Speech-to-text (Whisper) and the voice (Kokoro, with Piper as a backup) run locally and offline. No audio is ever saved.
 - **Private by design.** Names, phone numbers, emails, addresses, PAN/Aadhaar and bank details are
   removed on your PC before any text goes to Claude. Discord names are kept so answers make sense.
 - **Uses your Claude subscription.** The thinking is done by [Claude Code](https://docs.claude.com/en/docs/claude-code)
@@ -18,7 +18,7 @@ when the call ends: summary, decisions, action items and open questions.
 
 ## What it costs
 
-Nothing extra. A Discord bot is free to create and run. Whisper, Piper and the redaction models are
+Nothing extra. A Discord bot is free to create and run. Whisper, Kokoro, Piper and the redaction models are
 free and run locally. Answers and minutes use your existing Claude plan; Bananas shows how much of
 your 5-hour usage window each meeting used.
 
@@ -32,7 +32,8 @@ your 5-hour usage window each meeting used.
    - "**Bananas**, share your view." (its honest take on the discussion so far)
    - "**Bananas**, stop." (stops talking)
    - Just "Bananas" on its own, then your question in the next breath, works too.
-4. Or type: `/bananas ask`, `/bananas view`, `/bananas stop`, `/bananas actions` (open action items).
+4. Or type: `/bananas ask`, `/bananas view`, `/bananas stop`, `/bananas actions` (open action items),
+   `/bananas transcript on|off` (show the live transcript in the channel; off by default).
 5. `/bananas leave`, or everyone leaving, ends the meeting. The minutes are posted shortly after.
 
 If you hit your Claude usage limit, Bananas keeps transcribing and writes the minutes when the limit
@@ -48,7 +49,7 @@ The short version:
 1. **Download** this repo (green **Code** button, then **Download ZIP**) and unzip it, e.g. to `C:\Bananas`.
 2. **Double-click `setup.bat`.** It detects what you already have and installs only what's missing:
    Python, Node.js, Claude Code (and your Claude login), the Python and Node packages, NVIDIA GPU
-   support, and the Whisper, Piper and redaction models (about 2 GB). It's safe to run again.
+   support, and the Whisper, Kokoro, Piper and redaction models (about 2.5 GB). It's safe to run again.
 3. **Create the Discord bot when setup asks.** Discord doesn't allow creating bots automatically,
    so setup opens the [Developer Portal](https://discord.com/developers/applications) and walks you
    through it. It takes about 2 minutes. Setup checks the token with Discord, then opens the invite
@@ -83,7 +84,7 @@ Settings such as the wake words, Claude models, language and voice are in `confi
 | Audio | Nowhere. Processed in memory and dropped | Never |
 | Transcripts, minutes, decisions, action items, redaction maps | `data\bananas.db` (SQLite) | Never |
 | Redacted text of the meeting | Sent to Claude Code when you ask a question and for the minutes | Yes, to Anthropic, under your Claude account |
-| Transcript lines, answers and minutes | Posted in your Discord text channel | Yes, to your Discord server |
+| Bananas' answers and the minutes (and transcript lines, only if you turn on `/bananas transcript on`) | Posted in your Discord text channel | Yes, to your Discord server |
 | Your company brief and persona | `brain\` | Only as part of what Claude Code reads |
 
 `brain\`, `data\`, `models\`, `config.toml` and `.env` are git-ignored, so they never end up in a
@@ -98,7 +99,7 @@ joins later, but make sure everyone in the call is happy to be transcribed.
 Discord voice ──► Node bridge (discord.js) ──► Python app ──► Whisper (local GPU) ──► redaction (local)
                     ▲  one audio stream per person                                      │
                     │                                                                   ▼
-             Piper voice (local) ◄── answer ◄── Claude Code (your login) ◄── "Bananas, ..."  SQLite (local)
+             Kokoro voice (local)◄── answer ◄── Claude Code (your login) ◄── "Bananas, ..."  SQLite (local)
                                                      │                                    ▲
                                                      └── MCP tools on localhost ──────────┘
 ```

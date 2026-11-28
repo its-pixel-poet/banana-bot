@@ -272,12 +272,12 @@ if ($Brain) {
 } else { Ok "brain\ already exists, kept as is" }
 
 # ---------------------------------------------------------------- 8. Models
-Step 8 "Models: Whisper (speech), Piper voice, spaCy (redaction)"
+Step 8 "Models: Whisper (speech), Kokoro and Piper voices, spaCy (redaction)"
 Write-Host "      The local database (SQLite, data\bananas.db) is created on first start. No Docker needed."
 Write-Host "      The Claude Code MCP connection is set up automatically each time Bananas starts."
 if ($SkipModels) { Warn "Skipped. They download on first start instead." }
 else {
-    Write-Host "      Models already downloaded are skipped. The first time this is about 2 GB."
+    Write-Host "      Models already downloaded are skipped. The first time this is about 2.5 GB."
     & $vpy -m bananas download
     if ($LASTEXITCODE -ne 0) { Warn "Some models didn't download. Run setup again, or they'll download on first start." }
 }

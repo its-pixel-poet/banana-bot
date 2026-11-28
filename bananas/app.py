@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
 import time
 from datetime import datetime
@@ -63,6 +64,20 @@ class BananasApp:
         self._retry_tasks: dict[int, asyncio.Task] = {}
         self.loop: asyncio.AbstractEventLoop | None = None
         self.mcp = None
+        self._state_path = settings.data_dir / "state.json"
+        self.post_transcript = bool(self._load_state().get("post_live_transcript", settings.post_live_transcript))
+
+    def _load_state(self) -> dict:
+        """Choices made with slash commands (like /bananas transcript), kept between restarts."""
+        try:
+            return json.loads(self._state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _save_state(self, **changes) -> None:
+        state = self._load_state() | changes
+        self._state_path.parent.mkdir(parents=True, exist_ok=True)
+        self._state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
 
     async def shutdown(self) -> None:
         if self.meeting:
@@ -254,7 +269,7 @@ class BananasApp:
         redacted = await asyncio.to_thread(m.redactor.redact, text)
         redact_ms = int((time.perf_counter() - t0) * 1000)
         self.store.add_utterance(m.id, user_id, speaker, start, end, text, redacted)
-        if self.s.post_live_transcript and m.text_channel_id:
+        if self.post_transcript and m.text_channel_id:
             await self.out.post(m.text_channel_id, f"`{start:%H:%M}` **{speaker}:** {text}")
 
         wake = parse_wake(text, self.s.wake_words)
@@ -314,7 +329,7 @@ class BananasApp:
             answer_id = f"a{int(time.time() * 1000)}"
             sentences: asyncio.Queue[str | None] = asyncio.Queue()
             speaker_task = asyncio.create_task(self._speak(answer_id, sentences, timings, t_start, spoken_at))
-            splitter = SentenceSplitter()
+            splitter = SentenceSplitter(first_clause_words=4)   # start speaking at the first comma
             text = ""
             try:
                 first = True
@@ -403,6 +418,15 @@ class BananasApp:
         elif name == "leave":
             await self.out.reply(req, "Leaving the call. Minutes coming up in this channel.")
             await self.end_meeting(reason=f"{user['name']} ended it")
+        elif name == "transcript":
+            mode = (ev["args"].get("mode") or "").lower()
+            if mode in ("on", "off"):
+                self.post_transcript = mode == "on"
+                self._save_state(post_live_transcript=self.post_transcript)
+            state = "on: every line is posted here as people speak" if self.post_transcript else \
+                "off: only Bananas' answers and the minutes are posted"
+            await self.out.reply(req, f"Live transcript is {state}. It's always saved on this PC either way. "
+                                      "Change it with `/bananas transcript on` or `off`.")
         elif name == "actions":
             await self.out.reply(req, self._actions_text())
         elif name == "minutes":

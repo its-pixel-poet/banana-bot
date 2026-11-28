@@ -1,4 +1,4 @@
-"""Text-to-speech with Piper (local, CPU), output as 48 kHz stereo PCM for Discord."""
+"""Text-to-speech, local and offline: Kokoro (default) or Piper, output as 48 kHz stereo PCM for Discord."""
 
 from __future__ import annotations
 
@@ -66,6 +66,58 @@ class Speaker:
         return to_discord_pcm(audio, rate)
 
 
+class KokoroSpeaker:
+    """Kokoro-82M (Apache 2.0) through ONNX Runtime on the CPU. Fully offline: the model and voices are two
+    local files downloaded once by setup, and nothing here opens a network connection."""
+
+    name = "Kokoro"
+
+    def __init__(self, models_dir: Path, model: str = "kokoro-v1.0.onnx", voice: str = "af_heart",
+                 speed: float = 1.05) -> None:
+        from kokoro_onnx import Kokoro
+
+        model_path, voices_path = models_dir / "kokoro" / model, models_dir / "kokoro" / KOKORO_VOICES
+        missing = [p for p in (model_path, voices_path) if not p.exists()]
+        if missing:
+            raise FileNotFoundError(f"Kokoro file {missing[0]} not found. Run setup again (it downloads it once).")
+        self.kokoro = Kokoro(str(model_path), str(voices_path))
+        if voice not in self.kokoro.get_voices():
+            raise ValueError(f"Kokoro has no voice {voice!r}. Try af_heart, af_bella, am_michael or bf_emma.")
+        self.voice, self.speed = voice, speed
+        self.label = f"Kokoro {voice}"
+        self.synthesize("Ready.")   # first call is slower; do it at start-up, not during the first answer
+
+    def synthesize(self, text: str) -> tuple[np.ndarray, int]:
+        text = clean_for_speech(text)
+        if not text:
+            return np.zeros(0, dtype=np.float32), KOKORO_RATE
+        audio, rate = self.kokoro.create(text, voice=self.voice, speed=self.speed, lang="en-us")
+        return audio.astype(np.float32).reshape(-1), rate
+
+    def to_discord(self, text: str) -> bytes:
+        audio, rate = self.synthesize(text)
+        audio = np.concatenate([audio, np.zeros(int(rate * 0.12), dtype=np.float32)])
+        return to_discord_pcm(audio, rate)
+
+
+KOKORO_RATE = 24000
+KOKORO_VOICES = "voices-v1.0.bin"
+KOKORO_RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
+
+
+def load_speaker(settings):
+    """The voice from config.toml: Kokoro by default, Piper if Kokoro isn't available."""
+    if settings.tts_engine == "kokoro":
+        try:
+            return KokoroSpeaker(settings.models_dir, settings.kokoro_model, settings.kokoro_voice,
+                                 settings.kokoro_speed)
+        except Exception as exc:
+            log.warning("Kokoro voice unavailable (%s). Using the Piper voice instead.", exc)
+    speaker = Speaker(settings.models_dir, settings.piper_voice, settings.length_scale)
+    speaker.label = f"Piper {settings.piper_voice}"
+    return speaker
+
+
 def write_wav(path: Path, pcm48k_stereo: bytes) -> None:
     with wave.open(str(path), "wb") as w:
         w.setnchannels(2)
@@ -79,13 +131,24 @@ class SentenceSplitter:
 
     _END = re.compile(r"(.+?[.!?])(\s+|$)", re.S)
 
-    def __init__(self, min_chars: int = 18) -> None:
+    _CLAUSE = re.compile(r"([^.!?]+?[,;:])\s+", re.S)
+
+    def __init__(self, min_chars: int = 18, first_clause_words: int = 0) -> None:
         self.buf = ""
         self.min_chars = min_chars
+        # Release the opening clause ("Charging per project makes sense,") on its own so the voice can start
+        # sooner. 0 turns this off.
+        self.first_clause_words = first_clause_words
+        self._started = False
 
     def feed(self, delta: str) -> list[str]:
         self.buf += delta
         out: list[str] = []
+        if self.first_clause_words and not self._started:
+            m = self._CLAUSE.match(self.buf)
+            if m and len(m.group(1).split()) >= self.first_clause_words:
+                out.append(m.group(1).strip())
+                self.buf = self.buf[m.end():]
         while True:
             m = self._END.match(self.buf)
             if not m or not m.group(2):   # need the whitespace after the stop to be sure
@@ -101,6 +164,8 @@ class SentenceSplitter:
             else:
                 self.buf = self.buf[m.end():]
             out.append(sentence)
+        if out:
+            self._started = True
         return out
 
     def flush(self) -> list[str]:

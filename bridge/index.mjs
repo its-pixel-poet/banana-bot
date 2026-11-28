@@ -50,6 +50,9 @@ const command = new SlashCommandBuilder()
     .addStringOption((o) => o.setName('question').setDescription('Your question').setRequired(true)))
   .addSubcommand((s) => s.setName('view').setDescription("Bananas shares its view on what's been discussed"))
   .addSubcommand((s) => s.setName('stop').setDescription('Stop Bananas talking'))
+  .addSubcommand((s) => s.setName('transcript').setDescription('Show or hide the live transcript in this channel')
+    .addStringOption((o) => o.setName('mode').setDescription('on or off (leave empty to see the current setting)')
+      .addChoices({ name: 'on', value: 'on' }, { name: 'off', value: 'off' })))
   .addSubcommand((s) => s.setName('actions').setDescription('List open action items from all meetings'))
   .addSubcommand((s) => s.setName('minutes').setDescription('Write minutes for meetings that are still waiting'));
 
@@ -284,7 +287,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
   send({
     type: 'command', req, name: sub, user,
-    args: { question: interaction.options.getString('question') || '' },
+    args: {
+      question: interaction.options.getString('question') || '',
+      mode: interaction.options.getString('mode') || '',
+    },
     channel_id: interaction.channelId,
   });
 });

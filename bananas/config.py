@@ -43,6 +43,11 @@ class Settings:
     always_redact: list[str]
     piper_voice: str
     length_scale: float
+    tts_engine: str
+    kokoro_voice: str
+    kokoro_model: str
+    kokoro_speed: float
+    beam_size: int
     data_dir: Path
     mcp_port: int
     models_dir: Path = field(default_factory=lambda: APP_DIR / "models")
@@ -66,7 +71,7 @@ def load_settings(app_dir: Path = APP_DIR) -> Settings:
         app_dir=app_dir,
         discord_token=os.environ.get("DISCORD_TOKEN", ""),
         text_channel=d.get("text_channel", "bananas"),
-        post_live_transcript=bool(d.get("post_live_transcript", True)),
+        post_live_transcript=bool(d.get("post_live_transcript", False)),
         brain_dir=_path(a.get("brain_dir", "brain"), app_dir),
         wake_words=[w.lower() for w in a.get("wake_words", ["bananas"])],
         keep_terms=list(a.get("keep_terms", ["Bananas"])),
@@ -78,11 +83,16 @@ def load_settings(app_dir: Path = APP_DIR) -> Settings:
         device=t.get("device", "auto"),
         gpu_model=t.get("gpu_model", "large-v3-turbo"),
         cpu_model=t.get("cpu_model", "small"),
-        language=(t.get("language") or None),
+        language=(None if str(t.get("language", "en")).lower() in ("", "auto") else t.get("language", "en")),
+        beam_size=int(t.get("beam_size", 5)),
         spacy_model=r.get("spacy_model", "en_core_web_lg"),
         always_redact=list(r.get("always_redact", [])),
         piper_voice=v.get("piper_voice", "en_US-lessac-medium"),
         length_scale=float(v.get("length_scale", 0.95)),
+        tts_engine=str(v.get("engine", "kokoro")).lower(),
+        kokoro_voice=v.get("kokoro_voice", "af_heart"),
+        kokoro_model=v.get("kokoro_model", "kokoro-v1.0.onnx"),
+        kokoro_speed=float(v.get("kokoro_speed", 1.05)),
         data_dir=_path(s.get("data_dir", "data"), app_dir),
         mcp_port=int(m.get("port", 8765)),
     )

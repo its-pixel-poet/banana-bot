@@ -5,8 +5,10 @@
 # Text channel name where Bananas posts the live transcript, answers and minutes.
 # If it doesn't exist, Bananas posts in the channel where /bananas join was used.
 text_channel = "bananas"
-# Post every transcribed line to the text channel as it happens.
-post_live_transcript = true
+# Post every transcribed line to the text channel as it happens. Off by default: only Bananas' answers and
+# the minutes are posted. The transcript is always saved in the local database either way.
+# Change it from Discord with /bananas transcript on (or off); that choice is remembered.
+post_live_transcript = false
 
 [agent]
 # Folder holding the agent's mind: CLAUDE.md, agent/*.md, context/ and skills.
@@ -35,8 +37,11 @@ device = "auto"
 # large-v3-turbo on a GPU; on a CPU (or a Mac) "small" keeps up in real time.
 gpu_model = "large-v3-turbo"
 cpu_model = "small"
-# "en" for English only, "hi" for Hindi, or "" to detect per sentence (for mixed calls).
-language = ""
+# "en" for English only (fastest and most accurate), "hi" for Hindi, or "auto" to detect the language of
+# every sentence (for mixed calls; slower, and short sentences are sometimes heard as the wrong language).
+language = "en"
+# How hard Whisper searches for the right words: 5 is more accurate, 1 is slightly faster.
+beam_size = 5
 
 [redaction]
 # spaCy model used to find names. en_core_web_lg is the most accurate; en_core_web_sm is small.
@@ -45,9 +50,19 @@ spacy_model = "en_core_web_lg"
 always_redact = []
 
 [voice]
+# Both voices run on this PC with no internet. "kokoro" sounds natural; "piper" is a lighter, more robotic
+# backup that Bananas also uses automatically if Kokoro can't load.
+engine = "kokoro"
+# Kokoro voices: af_heart, af_bella, af_nicole (US women), am_michael, am_fenrir (US men),
+# bf_emma (UK woman), bm_george (UK man). Try one with: .venv\Scripts\python -m bananas say "Hello"
+kokoro_voice = "af_heart"
+# Speaking speed: 1.0 is normal, higher is faster.
+kokoro_speed = 1.05
+# kokoro-v1.0.onnx (310 MB, best quality) or kokoro-v1.0.int8.onnx (88 MB, a little rougher).
+kokoro_model = "kokoro-v1.0.onnx"
 # Piper voice name (downloaded by setup into models/).
 piper_voice = "en_US-lessac-medium"
-# Speaking speed: 1.0 is normal, lower is faster.
+# Piper speaking speed: 1.0 is normal, lower is faster.
 length_scale = 0.95
 
 [storage]

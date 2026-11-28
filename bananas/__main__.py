@@ -3,7 +3,7 @@
   python -m bananas            start Bananas (Discord bot + everything else)
   python -m bananas doctor     check that every part works before your first call
   python -m bananas simulate   run a pretend meeting from a text file, no Discord needed
-  python -m bananas say TEXT   speak TEXT with the Piper voice into a .wav file
+  python -m bananas say TEXT   speak TEXT with Bananas' voice into a .wav file
   python -m bananas download   fetch the speech, voice and redaction models
   python -m bananas minutes    write minutes for meetings still waiting (e.g. after a usage limit)
 """
@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import sys
 
 from .config import ensure_brain, load_settings
@@ -37,7 +38,7 @@ async def _run(settings) -> None:
     from .bridge import Bridge
     from .redact import Redactor
     from .transcribe import Transcriber
-    from .tts import Speaker
+    from .tts import load_speaker
 
     if not settings.discord_token:
         print("DISCORD_TOKEN is missing. Put your bot token in the .env file (see README).")
@@ -45,9 +46,10 @@ async def _run(settings) -> None:
     print("Loading speech recognition, redaction and voice (first start downloads models)...", flush=True)
     transcriber = await asyncio.to_thread(
         Transcriber, settings.device, settings.gpu_model, settings.cpu_model, settings.language,
-        str(settings.models_dir / "whisper"))
+        str(settings.models_dir / "whisper"), settings.beam_size)
     await asyncio.to_thread(Redactor(settings.spacy_model).warm_up)
-    speaker = await asyncio.to_thread(Speaker, settings.models_dir, settings.piper_voice, settings.length_scale)
+    speaker = await asyncio.to_thread(load_speaker, settings)
+    print(f"Voice: {speaker.label}", flush=True)
 
     bridge = Bridge(settings.app_dir / "bridge", settings.discord_token, settings.text_channel)
     app = BananasApp(settings, bridge, transcriber=transcriber, speaker=speaker)
@@ -67,6 +69,52 @@ async def _run(settings) -> None:
         await bridge.shutdown()
 
 
+# Kokoro-82M ONNX files from the kokoro-onnx project's release, checked against these SHA-256 hashes.
+_KOKORO_FILES = {
+    "kokoro-v1.0.onnx": "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5",
+    "kokoro-v1.0.int8.onnx": "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb",
+    "voices-v1.0.bin": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
+}
+
+
+def _sha256(path) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _download_kokoro(settings) -> bool:
+    import urllib.request
+
+    from .tts import KOKORO_RELEASE, KOKORO_VOICES
+
+    folder = settings.models_dir / "kokoro"
+    folder.mkdir(parents=True, exist_ok=True)
+    ok = True
+    for name in (settings.kokoro_model, KOKORO_VOICES):
+        dest = folder / name
+        expected = _KOKORO_FILES.get(name)
+        if dest.exists() and (expected is None or _sha256(dest) == expected):
+            print(f"      {name}: already downloaded")
+            continue
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        try:
+            urllib.request.urlretrieve(f"{KOKORO_RELEASE}/{name}", tmp)
+            if expected and _sha256(tmp) != expected:
+                raise ValueError("the file's checksum doesn't match, so it was not used")
+            tmp.replace(dest)
+            print(f"      {name}: downloaded")
+        except Exception as exc:
+            tmp.unlink(missing_ok=True)
+            print(f"      {name} failed: {exc}. Bananas will use the Piper voice until this works.")
+            ok = False
+    return ok
+
+
 def _download(settings) -> int:
     """Fetch every model Bananas needs, so the first meeting starts quickly. Safe to run again."""
     import importlib.util
@@ -75,13 +123,13 @@ def _download(settings) -> int:
     ok = True
     settings.models_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"[1/3] spaCy language model for redaction ({settings.spacy_model})...", flush=True)
+    print(f"[1/4] spaCy language model for redaction ({settings.spacy_model})...", flush=True)
     if importlib.util.find_spec(settings.spacy_model):
         print("      already installed")
     else:
         ok &= subprocess.call([sys.executable, "-m", "spacy", "download", settings.spacy_model]) == 0
 
-    print(f"[2/3] Piper voice ({settings.piper_voice})...", flush=True)
+    print(f"[2/4] Piper voice, the backup voice ({settings.piper_voice})...", flush=True)
     if (settings.models_dir / f"{settings.piper_voice}.onnx").exists():
         print("      already downloaded")
     else:
@@ -93,11 +141,14 @@ def _download(settings) -> int:
             print(f"      failed: {exc}")
             ok = False
 
+    print(f"[3/4] Kokoro voice ({settings.kokoro_model}, about 340 MB)...", flush=True)
+    ok &= _download_kokoro(settings)
+
     from .transcribe import cuda_available
 
     gpu = settings.device == "cuda" or (settings.device == "auto" and cuda_available())
     name = settings.gpu_model if gpu else settings.cpu_model
-    print(f"[3/3] Whisper speech model ({name}, {'GPU' if gpu else 'CPU'})...", flush=True)
+    print(f"[4/4] Whisper speech model ({name}, {'GPU' if gpu else 'CPU'})...", flush=True)
     try:
         from faster_whisper import download_model
 
@@ -150,6 +201,10 @@ def main() -> None:
               "Edit agent/identity.md and context/company-brief.md to describe your company.")
     _setup_logging(settings, args.verbose)
     cmd = args.cmd or "run"
+    if cmd != "download" and any((settings.models_dir / "whisper").glob("models--*")):
+        # The models are already on this PC, so stop the Hugging Face library checking online for updates.
+        # Only "download" (run by setup) goes online; speech, voice and redaction then run fully offline.
+        os.environ.setdefault("HF_HUB_OFFLINE", "1")
     try:
         if cmd == "run":
             asyncio.run(_run(settings))
@@ -162,10 +217,10 @@ def main() -> None:
 
             asyncio.run(simulate(settings, args.script, voice=not args.no_voice, model=args.model))
         elif cmd == "say":
-            from .tts import Speaker, write_wav
+            from .tts import load_speaker, write_wav
 
             out = settings.data_dir / "say.wav"
-            write_wav(out, Speaker(settings.models_dir, settings.piper_voice, settings.length_scale).to_discord(args.text))
+            write_wav(out, load_speaker(settings).to_discord(args.text))
             print(f"Wrote {out}")
         elif cmd == "minutes":
             asyncio.run(_minutes(settings))
