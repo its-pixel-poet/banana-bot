@@ -1,0 +1,6 @@
+.DS_Store
+.claude/settings.local.json
+*.mp3
+*.mp4
+*.wav
+*.m4a

@@ -1,0 +1,101 @@
+"""Loads config.toml and .env into one settings object."""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parent.parent
+
+
+def _load_env(path: Path) -> None:
+    if not path.exists():
+        return
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+@dataclass
+class Settings:
+    app_dir: Path
+    discord_token: str
+    text_channel: str
+    post_live_transcript: bool
+    brain_dir: Path
+    wake_words: list[str]
+    keep_terms: list[str]
+    claude_command: str
+    live_model: str
+    live_effort: str
+    minutes_model: str
+    minutes_effort: str
+    device: str
+    gpu_model: str
+    cpu_model: str
+    language: str | None
+    spacy_model: str
+    always_redact: list[str]
+    piper_voice: str
+    length_scale: float
+    data_dir: Path
+    mcp_port: int
+    models_dir: Path = field(default_factory=lambda: APP_DIR / "models")
+
+
+def _path(value: str, base: Path) -> Path:
+    p = Path(value).expanduser()
+    return p if p.is_absolute() else (base / p).resolve()
+
+
+def load_settings(app_dir: Path = APP_DIR) -> Settings:
+    _load_env(app_dir / ".env")
+    cfg_path = app_dir / "config.toml"
+    if not cfg_path.exists():
+        cfg_path = app_dir / "config.example.toml"
+    cfg = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+    d, a, c = cfg.get("discord", {}), cfg.get("agent", {}), cfg.get("claude", {})
+    t, r, v = cfg.get("transcription", {}), cfg.get("redaction", {}), cfg.get("voice", {})
+    s, m = cfg.get("storage", {}), cfg.get("mcp", {})
+    return Settings(
+        app_dir=app_dir,
+        discord_token=os.environ.get("DISCORD_TOKEN", ""),
+        text_channel=d.get("text_channel", "bananas"),
+        post_live_transcript=bool(d.get("post_live_transcript", True)),
+        brain_dir=_path(a.get("brain_dir", "brain"), app_dir),
+        wake_words=[w.lower() for w in a.get("wake_words", ["bananas"])],
+        keep_terms=list(a.get("keep_terms", ["Bananas"])),
+        claude_command=c.get("command", ""),
+        live_model=c.get("live_model", "sonnet"),
+        live_effort=c.get("live_effort", "low"),
+        minutes_model=c.get("minutes_model", "sonnet"),
+        minutes_effort=c.get("minutes_effort", "medium"),
+        device=t.get("device", "auto"),
+        gpu_model=t.get("gpu_model", "large-v3-turbo"),
+        cpu_model=t.get("cpu_model", "small"),
+        language=(t.get("language") or None),
+        spacy_model=r.get("spacy_model", "en_core_web_lg"),
+        always_redact=list(r.get("always_redact", [])),
+        piper_voice=v.get("piper_voice", "en_US-lessac-medium"),
+        length_scale=float(v.get("length_scale", 0.95)),
+        data_dir=_path(s.get("data_dir", "data"), app_dir),
+        mcp_port=int(m.get("port", 8765)),
+    )
+
+
+def ensure_brain(settings: Settings, app_dir: Path = APP_DIR) -> bool:
+    """Create the private brain folder from the public template on first run. Returns True if created.
+
+    The brain folder holds your company's details, so it is git-ignored and never leaves this PC."""
+    import shutil
+
+    if (settings.brain_dir / "CLAUDE.md").exists():
+        return False
+    template = app_dir / "brain-template"
+    shutil.copytree(template, settings.brain_dir, dirs_exist_ok=True)
+    return True

@@ -1,0 +1,859 @@
+// Bananas dashboard. Preact + htm, no build step: the files are served as they are from this PC.
+import { h, render } from "./vendor/preact.js";
+import { useState, useEffect, useMemo, useRef, useCallback } from "./vendor/hooks.js";
+import htm from "./vendor/htm.js";
+
+const html = htm.bind(h);
+
+// ====================================================================== helpers
+async function api(path, { method = "GET", body } = {}) {
+  const opts = { method, headers: { Accept: "application/json" } };
+  if (method !== "GET") {
+    opts.headers["Content-Type"] = "application/json";
+    opts.headers["X-Bananas"] = "1";
+    opts.body = JSON.stringify(body || {});
+  }
+  const res = await fetch(path, opts);
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { msg = (await res.json()).error || msg; } catch { /* not JSON */ }
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+const store = {
+  get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+};
+
+const dt = (s) => (s ? new Date(s) : null);
+const fmtTime = (s) => dt(s)?.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) ?? "";
+const fmtDate = (s) => dt(s)?.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", year: "numeric" }) ?? "";
+const fmtDay = (s) => dt(s)?.toLocaleDateString([], { day: "numeric", month: "short" }) ?? "";
+
+function minutesBetween(a, b) {
+  if (!a || !b) return null;
+  return Math.max(0, Math.round((dt(b) - dt(a)) / 60000));
+}
+function fmtDuration(mins) {
+  if (mins == null) return "";
+  if (mins < 1) return "under a minute";
+  if (mins < 60) return `${mins} min`;
+  return `${Math.floor(mins / 60)} h ${mins % 60 ? `${mins % 60} min` : ""}`.trim();
+}
+function meetingTitle(m) {
+  return m.title || (m.channel ? `Meeting in ${m.channel}` : "Untitled meeting");
+}
+function dayGroup(s) {
+  const d = dt(s);
+  if (!d) return "Earlier";
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const that = new Date(d); that.setHours(0, 0, 0, 0);
+  const days = Math.round((today - that) / 86400000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return "This week";
+  if (days < 14) return "Last week";
+  return d.toLocaleDateString([], { month: "long", year: "numeric" });
+}
+function hue(name) {
+  let x = 0;
+  for (const c of name || "?") x = (x * 31 + c.charCodeAt(0)) >>> 0;
+  return [12, 32, 150, 190, 215, 255, 285, 325, 95, 170][x % 10];
+}
+function initials(name) {
+  const parts = (name || "?").replace(/[^\p{L}\p{N} ]/gu, " ").trim().split(/\s+/);
+  return ((parts[0]?.[0] || "?") + (parts.length > 1 ? parts[parts.length - 1][0] : parts[0]?.[1] || "")).toUpperCase();
+}
+const isBot = (name) => (name || "").toLowerCase() === "bananas";
+const norm = (s) => (s || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function highlight(text, terms, cls = "") {
+  const ts = (terms || []).filter((t) => t && t.length > 0);
+  if (!ts.length || !text) return text;
+  const re = new RegExp(`(${ts.map(escapeRe).join("|")})`, "gi");
+  return text.split(re).map((part, i) => (i % 2 ? html`<mark class=${cls}>${part}</mark>` : part));
+}
+function searchTerms(q) {
+  return (q || "").toLowerCase().match(/[\p{L}\p{N}_]{2,}/gu) || [];
+}
+
+// ---------------------------------------------------------------- routing (#/m/12?line=40, #/actions, #/search?q=)
+function parseHash() {
+  const raw = location.hash.replace(/^#/, "") || "/";
+  const [path, qs] = raw.split("?");
+  const params = new URLSearchParams(qs || "");
+  const parts = path.split("/").filter(Boolean);
+  if (parts[0] === "m" && parts[1]) return { page: "meeting", id: +parts[1], line: +params.get("line") || null, tab: params.get("tab") };
+  if (parts[0] === "actions") return { page: "actions" };
+  if (parts[0] === "mind") return { page: "mind" };
+  if (parts[0] === "search") return { page: "search", q: params.get("q") || "" };
+  return { page: "home" };
+}
+function useRoute() {
+  const [route, setRoute] = useState(parseHash);
+  useEffect(() => {
+    const on = () => setRoute(parseHash());
+    addEventListener("hashchange", on);
+    return () => removeEventListener("hashchange", on);
+  }, []);
+  return route;
+}
+const go = (hash, replace = false) => {
+  if (replace) { history.replaceState(null, "", hash); dispatchEvent(new HashChangeEvent("hashchange")); }
+  else location.hash = hash;
+};
+
+function usePoll(fn, ms, deps) {
+  useEffect(() => {
+    let alive = true, timer;
+    const tick = async () => {
+      try { await fn(() => alive); } catch { /* keep polling */ }
+      if (alive && ms) timer = setTimeout(tick, document.hidden ? ms * 3 : ms);
+    };
+    tick();
+    return () => { alive = false; clearTimeout(timer); };
+  }, deps);
+}
+
+// ---------------------------------------------------------------- icons (simple strokes, 16px)
+const I = {
+  search: "M11 11l4 4M12.5 7a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0Z",
+  list: "M5 4h9M5 8h9M5 12h9M2 4h.01M2 8h.01M2 12h.01",
+  check: "M2.5 8.5l3.5 3.5 7.5-8",
+  download: "M8 2v8M4.5 7L8 10.5 11.5 7M2.5 13.5h11",
+  copy: "M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3",
+  up: "M4 10l4-4 4 4",
+  down: "M4 6l4 4 4-4",
+  menu: "M2.5 4h11M2.5 8h11M2.5 12h11",
+  sun: "M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1M10.8 8a2.8 2.8 0 1 1-5.6 0 2.8 2.8 0 0 1 5.6 0Z",
+  moon: "M13.5 9.5A6 6 0 0 1 6.5 2.5a6 6 0 1 0 7 7Z",
+  auto: "M8 14.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13ZM8 1.5v13",
+  x: "M4 4l8 8M12 4l-8 8",
+  stop: "M4.5 4.5h7v7h-7z",
+  pen: "M10.5 2.5l3 3L6 13H3v-3z",
+  file: "M9 1.5H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V5.5zM9 1.5v4h4",
+  quote: "M3 9.5h3v3.5H3zM3 9.5C3 6 4.5 4.5 6.5 4M10 9.5h3v3.5h-3zM10 9.5c0-3.5 1.5-5 3.5-5.5",
+  arrow: "M3 8h10M9 4l4 4-4 4",
+  back: "M13 8H3M7 4L3 8l4 4",
+  brain: "M8 8m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M8 6V2M8 10v4M6.3 7L3 5M9.7 9L13 11M6.3 9L3 11M9.7 7L13 5",
+};
+const Icon = ({ name, size = 16 }) => html`<svg width=${size} height=${size} viewBox="0 0 16 16" fill="none"
+  stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=${I[name]} /></svg>`;
+
+const Avatar = ({ name, lg }) => html`<span class=${`avatar ${isBot(name) ? "bot" : ""} ${lg ? "lg" : ""}`}
+  style=${`--h:${hue(name)}`} title=${name}>${isBot(name) ? html`<img src="/static/logo.svg" alt="" />` : initials(name)}</span>`;
+
+// ---------------------------------------------------------------- toast
+let showToast = () => {};
+function Toast() {
+  const [msg, setMsg] = useState(null);
+  useEffect(() => {
+    let t;
+    showToast = (m) => { setMsg(m); clearTimeout(t); t = setTimeout(() => setMsg(null), 2600); };
+  }, []);
+  return msg ? html`<div class="toast" role="status">${msg}</div>` : null;
+}
+
+function useOutside(ref, onOut) {
+  useEffect(() => {
+    const on = (e) => { if (ref.current && !ref.current.contains(e.target)) onOut(); };
+    const key = (e) => e.key === "Escape" && onOut();
+    document.addEventListener("pointerdown", on);
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("pointerdown", on); document.removeEventListener("keydown", key); };
+  }, []);
+}
+
+// ====================================================================== top bar
+function ThemeButton() {
+  const order = ["system", "light", "dark"];
+  const [theme, setTheme] = useState(store.get("bananas-theme", "system"));
+  useEffect(() => {
+    if (theme === "system") document.documentElement.removeAttribute("data-theme");
+    else document.documentElement.setAttribute("data-theme", theme);
+    store.set("bananas-theme", theme);
+  }, [theme]);
+  const next = order[(order.indexOf(theme) + 1) % 3];
+  const icon = theme === "light" ? "sun" : theme === "dark" ? "moon" : "auto";
+  return html`<button class="btn ghost icon" title=${`Theme: ${theme} (switch to ${next})`} aria-label="Switch theme"
+    onClick=${() => setTheme(next)}><${Icon} name=${icon} /></button>`;
+}
+
+function TopBar({ route, status, onMenu, searchRef, setStatus }) {
+  const [q, setQ] = useState(route.page === "search" ? route.q : "");
+  useEffect(() => { if (route.page === "search") setQ(route.q); }, [route.page === "search" && route.q]);
+  const timer = useRef();
+  const onInput = (e) => {
+    const v = e.target.value;
+    setQ(v);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      if (v.trim()) go(`#/search?q=${encodeURIComponent(v)}`, route.page === "search");
+      else if (route.page === "search") history.back();
+    }, 180);
+  };
+  const toggle = async (e) => {
+    const want = e.target.checked;
+    try {
+      const r = await api("/api/controls", { method: "POST", body: { post_live_transcript: want } });
+      setStatus((s) => ({ ...s, controls: { ...s.controls, ...r } }));
+      showToast(r.post_live_transcript ? "Live transcript will be posted in Discord" : "Live transcript paused in Discord");
+    } catch (err) { showToast(err.message); }
+  };
+  return html`<header class="topbar">
+    <button class="btn ghost icon menu-btn" aria-label="Meetings" onClick=${onMenu}><${Icon} name="menu" /></button>
+    <a class="brand" href="#/"><img src="/static/logo.svg" alt="" /><span>Bananas</span></a>
+    <label class="search">
+      <span class="sr">Search all meetings</span>
+      <${Icon} name="search" />
+      <input ref=${searchRef} type="search" placeholder="Search transcripts and notes" value=${q} onInput=${onInput}
+        onKeyDown=${(e) => { if (e.key === "Escape") { e.target.blur(); } if (e.key === "Enter" && q.trim()) go(`#/search?q=${encodeURIComponent(q)}`, route.page === "search"); }} />
+      <kbd>/</kbd>
+    </label>
+    <div class="top-right">
+      ${status?.live && html`<a class="chip live hide-sm" href=${`#/m/${status.live.id}`} title="A meeting is being transcribed">Live · ${status.live.channel}</a>`}
+      ${status?.controls && html`<label class="switch hide-sm" title="Post each transcribed line in the Discord text channel during calls">
+        <input type="checkbox" checked=${status.controls.post_live_transcript} onChange=${toggle} />Transcript in Discord</label>`}
+      <${ThemeButton} />
+    </div>
+  </header>`;
+}
+
+// ====================================================================== sidebar
+function Sidebar({ meetings, route, open, openCount, onPick }) {
+  const groups = useMemo(() => {
+    const out = [];
+    for (const m of meetings || []) {
+      const g = m.live ? "Now" : dayGroup(m.started_at);
+      if (!out.length || out[out.length - 1].name !== g) out.push({ name: g, items: [] });
+      out[out.length - 1].items.push(m);
+    }
+    return out;
+  }, [meetings]);
+  const activeRef = useRef();
+  useEffect(() => { activeRef.current?.scrollIntoView({ block: "nearest" }); }, [route.id]);
+  return html`<aside class=${`sidebar ${open ? "open" : ""}`} aria-label="Meetings">
+    <nav class="nav">
+      <a href=${meetings?.length ? `#/m/${route.page === "meeting" ? route.id : meetings[0].id}` : "#/"}
+        class=${route.page === "meeting" || route.page === "home" ? "on" : ""} onClick=${onPick}><${Icon} name="list" />Meetings</a>
+      <a href="#/actions" class=${route.page === "actions" ? "on" : ""} onClick=${onPick}><${Icon} name="check" />Actions
+        ${openCount != null && html`<span class="count">${openCount}</span>`}</a>
+      <a href="#/mind" class=${route.page === "mind" ? "on" : ""} onClick=${onPick}><${Icon} name="brain" />Mind map</a>
+    </nav>
+    <div class="list">
+      ${!meetings && [1, 2, 3, 4].map(() => html`<div style="padding:8px 10px"><div class="skeleton" style="width:80%"></div><div class="skeleton" style="width:50%;height:10px"></div></div>`)}
+      ${meetings && !meetings.length && html`<p class="muted" style="padding:12px 10px">No meetings yet.</p>`}
+      ${groups.map((g) => html`<div>
+        <div class="group">${g.name}</div>
+        ${g.items.map((m) => {
+          const on = route.page === "meeting" && route.id === m.id;
+          const mins = minutesBetween(m.started_at, m.ended_at || m.last_line_at);
+          return html`<a ref=${on ? activeRef : null} class=${`mitem ${on ? "on" : ""}`} href=${`#/m/${m.id}`} onClick=${onPick}
+            aria-current=${on ? "page" : null}>
+            <div class="t">${meetingTitle(m)}</div>
+            <div class="meta">
+              ${m.live ? html`<span class="chip live">Live</span>` : html`<span>${fmtDay(m.started_at)}, ${fmtTime(m.started_at)}</span>`}
+              ${mins != null && !m.live && html`<span class="dot"></span><span>${fmtDuration(mins)}</span>`}
+              ${m.minutes_status === "pending" && html`<span class="chip warn">Minutes pending</span>`}
+              ${m.minutes_status === "failed" && html`<span class="chip bad">Minutes failed</span>`}
+              ${m.open_actions > 0 && html`<span class="dot"></span><span>${m.open_actions} open</span>`}
+              <span class="grow"></span>
+              <span class="avatars">${m.participants.slice(0, 4).map((p) => html`<${Avatar} name=${p} />`)}</span>
+            </div>
+          </a>`;
+        })}
+      </div>`)}
+    </div>
+  </aside>`;
+}
+
+// ====================================================================== meeting
+function ExportMenu({ id }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef();
+  useOutside(ref, () => setOpen(false));
+  const copy = async () => {
+    setOpen(false);
+    try {
+      const res = await fetch(`/api/meetings/${id}/export.md`);
+      await navigator.clipboard.writeText(await res.text());
+      showToast("Notes copied as Markdown");
+    } catch { showToast("Couldn't copy. Use Download instead."); }
+  };
+  return html`<div class="menu" ref=${ref}>
+    <button class="btn" aria-haspopup="menu" aria-expanded=${open} onClick=${() => setOpen(!open)}><${Icon} name="download" />Export</button>
+    ${open && html`<div class="menu-pop" role="menu">
+      <a role="menuitem" href=${`/api/meetings/${id}/export.md?download=1`} download onClick=${() => setOpen(false)}>
+        <${Icon} name="file" /><span>Notes as Markdown<small>Summary, decisions, action items</small></span></a>
+      <a role="menuitem" href=${`/api/meetings/${id}/export.md?download=1&transcript=1`} download onClick=${() => setOpen(false)}>
+        <${Icon} name="file" /><span>Notes + full transcript<small>Everything, as one .md file</small></span></a>
+      <button role="menuitem" onClick=${copy}><${Icon} name="copy" /><span>Copy notes<small>Paste into Docs, Notion, email</small></span></button>
+    </div>`}
+  </div>`;
+}
+
+function findLineForQuote(lines, quote) {
+  const q = norm(quote);
+  if (!q || !lines?.length) return null;
+  const exact = lines.find((l) => norm(l.text).includes(q) || (q.length > 12 && q.includes(norm(l.text)) && norm(l.text).length > 12));
+  if (exact) return exact.id;
+  const words = new Set(q.split(" ").filter((w) => w.length > 2));
+  let best = null, score = 0;
+  for (const l of lines) {
+    const s = norm(l.text).split(" ").filter((w) => words.has(w)).length;
+    if (s > score) { score = s; best = l.id; }
+  }
+  return score >= Math.min(3, words.size) ? best : null;
+}
+
+function Notes({ m, lines, bot, onJump, onChange }) {
+  const [busy, setBusy] = useState(false);
+  const toggle = async (a) => {
+    const status = a.status === "done" ? "open" : "done";
+    onChange({ ...m, action_items: m.action_items.map((x) => (x.id === a.id ? { ...x, status } : x)) });
+    try { await api(`/api/actions/${a.id}`, { method: "POST", body: { status } }); }
+    catch (e) { showToast(e.message); onChange(m); }
+  };
+  const retry = async () => {
+    setBusy(true);
+    try { await api(`/api/meetings/${m.id}/minutes`, { method: "POST" }); showToast("Writing the minutes. This takes a minute or two."); }
+    catch (e) { showToast(e.message); }
+    setBusy(false);
+  };
+  const jump = (quote) => {
+    const id = findLineForQuote(lines, quote);
+    if (id) onJump(id); else showToast("Couldn't find that quote in the transcript");
+  };
+  const done = m.minutes_status === "done";
+  return html`<div class="notes">
+    ${m.live && html`<div class="banner info"><span class="pulse chip live">Live</span><span class="grow">This meeting is still going. Notes are written when it ends.</span></div>`}
+    ${!m.live && m.minutes_status === "pending" && html`<div class="banner"><span class="grow">The minutes are waiting to be written${bot ? "" : ". Start Bananas to write them"}.</span>
+      ${bot && html`<button class="btn sm" disabled=${busy} onClick=${retry}><${Icon} name="pen" />Write now</button>`}</div>`}
+    ${!m.live && m.minutes_status === "failed" && html`<div class="banner bad"><span class="grow">Writing the minutes failed${bot ? "" : ". Start Bananas to try again"}.</span>
+      ${bot && html`<button class="btn sm" disabled=${busy} onClick=${retry}><${Icon} name="pen" />Try again</button>`}</div>`}
+    ${!m.live && (m.minutes_status === "none" || !m.minutes_status) && html`<div class="banner info"><span class="grow">No minutes for this meeting.</span></div>`}
+
+    ${done && html`
+      <div class="card tldr-card"><h3>Summary</h3><p class="tldr">${m.tldr || html`<span class="muted">No summary.</span>`}</p>
+        ${m.tags?.length > 0 && html`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px">${m.tags.map((t) => html`<span class="chip tag">${t}</span>`)}</div>`}</div>
+
+      <div class="card"><h3>Decisions <span class="n">${m.decisions.length}</span></h3>
+        ${m.decisions.length ? html`<ul class="items">${m.decisions.map((d) => html`<li><span class="bullet"></span><div class="body-t">
+          <div>${d.decision}</div>
+          ${d.who && html`<div class="sub">${d.who}</div>`}
+          ${d.quote && html`<span class="quote" role="button" tabindex="0" title="Show in transcript" onClick=${() => jump(d.quote)}
+            onKeyDown=${(e) => e.key === "Enter" && jump(d.quote)}>“${d.quote}”</span>`}
+        </div></li>`)}</ul>` : html`<p class="muted">No decisions recorded.</p>`}</div>
+
+      <div class="card"><h3>Action items <span class="n">${m.action_items.filter((a) => a.status !== "done").length} open</span></h3>
+        ${m.action_items.length ? html`<ul class="items">${m.action_items.map((a) => html`<li class=${a.status === "done" ? "done" : ""}>
+          <input type="checkbox" class="check" checked=${a.status === "done"} onChange=${() => toggle(a)} aria-label=${`Mark "${a.task}" ${a.status === "done" ? "open" : "done"}`} />
+          <div class="body-t"><div class="task">${a.task}</div>
+            <div class="sub"><span class="owner">${a.owner || "No owner"}</span>${a.due && a.due !== "no date" && html`<span class="dot"></span><span>Due ${a.due}</span>`}</div></div>
+        </li>`)}</ul>` : html`<p class="muted">No action items.</p>`}</div>
+
+      ${m.open_questions.length > 0 && html`<div class="card"><h3>Open questions <span class="n">${m.open_questions.length}</span></h3>
+        <ul class="items">${m.open_questions.map((q) => html`<li><span class="bullet" style="background:var(--text-3)"></span><div class="body-t">${q.question}</div></li>`)}</ul></div>`}
+
+      ${m.bananas_take.length > 0 && html`<div class="card"><h3><img src="/static/logo.svg" alt="" width="16" height="16" />Bananas' take</h3>
+        <ul class="items">${m.bananas_take.map((t) => html`<li><span class="bullet"></span><div class="body-t">${t}</div></li>`)}</ul></div>`}
+
+      ${m.new_facts.length > 0 && html`<div class="card"><h3>New facts for the company brief</h3>
+        <ul class="items">${m.new_facts.map((t) => html`<li><span class="bullet" style="background:var(--good)"></span><div class="body-t">${t}</div></li>`)}</ul></div>`}
+    `}
+
+    ${m.asks.length > 0 && html`<div class="card"><h3>Asked Bananas <span class="n">${m.asks.length}</span></h3>
+      <div class="qa">${m.asks.map((a) => html`<div>
+        <div class="q">${a.asked_by || "Someone"}: ${a.question || (a.kind === "view" ? "What do you think?" : "")}</div>
+        <div class="a">${a.answer}</div>
+      </div>`)}</div></div>`}
+  </div>`;
+}
+
+function groupTurns(lines) {
+  const turns = [];
+  for (const l of lines) {
+    const last = turns[turns.length - 1];
+    const prevEnd = last && dt(last.lines[last.lines.length - 1].t_end || last.lines[last.lines.length - 1].t_start);
+    const gapMin = prevEnd ? (dt(l.t_start) - prevEnd) / 60000 : 0;
+    if (last && last.speaker === l.speaker && gapMin < 1.5) last.lines.push(l);
+    else turns.push({ speaker: l.speaker, lines: [l], gapBefore: gapMin >= 5 ? Math.round(gapMin) : 0 });
+  }
+  return turns;
+}
+
+function Transcript({ m, lines, focusLine, scrollRef, live }) {
+  const [find, setFind] = useState("");
+  const [cur, setCur] = useState(0);
+  const [hidden, setHidden] = useState(new Set());
+  const findRef = useRef();
+  const speakers = useMemo(() => {
+    const counts = new Map();
+    for (const l of lines || []) counts.set(l.speaker, (counts.get(l.speaker) || 0) + 1);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  }, [lines]);
+  const shown = useMemo(() => (lines || []).filter((l) => !hidden.has(l.speaker)), [lines, hidden]);
+  const terms = useMemo(() => (find.trim() ? [find.trim()] : []), [find]);
+  const matches = useMemo(() => {
+    if (!terms.length) return [];
+    const q = terms[0].toLowerCase();
+    return shown.filter((l) => l.text.toLowerCase().includes(q)).map((l) => l.id);
+  }, [shown, terms]);
+  const turns = useMemo(() => groupTurns(shown), [shown]);
+
+  useEffect(() => { setCur(0); }, [find]);
+  useEffect(() => {
+    if (matches.length) document.getElementById(`l${matches[Math.min(cur, matches.length - 1)]}`)?.scrollIntoView({ block: "center" });
+  }, [cur, matches]);
+  useEffect(() => {
+    if (focusLine && lines?.length) {
+      requestAnimationFrame(() => document.getElementById(`l${focusLine}`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    }
+  }, [focusLine, !!lines?.length]);
+  useEffect(() => {
+    const on = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && findRef.current && findRef.current.offsetParent) {
+        e.preventDefault(); findRef.current.focus(); findRef.current.select();
+      }
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  }, []);
+
+  // While live, stay pinned to the bottom unless the reader has scrolled up.
+  const [atBottom, setAtBottom] = useState(true);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const on = () => setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
+    el.addEventListener("scroll", on, { passive: true });
+    return () => el.removeEventListener("scroll", on);
+  }, [scrollRef.current]);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (live && atBottom && el && !focusLine) el.scrollTop = el.scrollHeight;
+  }, [lines?.length]);
+
+  const step = (d) => matches.length && setCur((c) => (c + d + matches.length) % matches.length);
+  const toggleSpeaker = (s) => setHidden((h0) => {
+    const h1 = new Set(h0);
+    if (h1.has(s)) h1.delete(s);
+    else if (speakers.length - h1.size > 1) h1.add(s);
+    return h1;
+  });
+  const curId = matches[Math.min(cur, matches.length - 1)];
+  const start = m.started_at;
+
+  return html`
+    <div class="tbar">
+      <label class="find">
+        <span class="sr">Find in transcript</span>
+        <${Icon} name="search" size=${14} />
+        <input ref=${findRef} type="text" placeholder="Find in transcript" value=${find} onInput=${(e) => setFind(e.target.value)}
+          onKeyDown=${(e) => { if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? -1 : 1); } if (e.key === "Escape") setFind(""); }} />
+        ${find && html`<span class="ctl"><span>${matches.length ? `${Math.min(cur, matches.length - 1) + 1}/${matches.length}` : "0"}</span>
+          <button aria-label="Previous match" onClick=${() => step(-1)}><${Icon} name="up" size=${14} /></button>
+          <button aria-label="Next match" onClick=${() => step(1)}><${Icon} name="down" size=${14} /></button></span>`}
+      </label>
+      ${speakers.length > 1 && html`<div class="speakers" role="group" aria-label="Show speakers">${speakers.map(([s, n]) => html`
+        <button class=${`spk ${hidden.has(s) ? "off" : ""}`} aria-pressed=${!hidden.has(s)} title=${`${n} lines. Click to ${hidden.has(s) ? "show" : "hide"}`}
+          onClick=${() => toggleSpeaker(s)}><${Avatar} name=${s} />${s}</button>`)}</div>`}
+    </div>
+    <div class="transcript">
+      ${!lines && [1, 2, 3, 4, 5].map(() => html`<div class="skeleton" style="width:${50 + Math.random() * 45}%"></div>`)}
+      ${lines && !lines.length && html`<div class="empty"><h2>Nothing said yet</h2><p>${live ? "Lines appear here as people talk." : "This meeting has no transcript."}</p></div>`}
+      ${turns.map((t) => html`
+        ${t.gapBefore > 0 && html`<div class="gap">${fmtDuration(t.gapBefore)} pause</div>`}
+        <div class=${`turn ${isBot(t.speaker) ? "bot" : ""}`}>
+          <${Avatar} name=${t.speaker} lg />
+          <div>
+            <div class="who"><span class="name">${t.speaker}</span><span class="time" title=${fmtDate(t.lines[0].t_start)}>${fmtTime(t.lines[0].t_start)}
+              ${start && html` · ${elapsed(start, t.lines[0].t_start)}`}</span></div>
+            ${t.lines.map((l) => html`<div id=${`l${l.id}`} class=${`line ${l.id === focusLine ? "focus" : ""}`}>
+              <span class="lt">${fmtTime(l.t_start)}</span>${highlight(l.text, terms, l.id === curId ? "cur" : "")}</div>`)}
+          </div>
+        </div>`)}
+      ${live && !atBottom && html`<div class="jump"><button class="btn" onClick=${() => { scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }}>
+        <${Icon} name="down" />Latest</button></div>`}
+    </div>`;
+}
+
+function elapsed(start, at) {
+  const s = Math.max(0, Math.round((dt(at) - dt(start)) / 1000));
+  const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
+  const p = (n) => String(n).padStart(2, "0");
+  return hh ? `${hh}:${p(mm)}:${p(ss)}` : `${mm}:${p(ss)}`;
+}
+
+function MeetingView({ id, line, status, onMeetingChanged }) {
+  const [m, setM] = useState(null);
+  const [lines, setLines] = useState(null);
+  const [err, setErr] = useState(null);
+  const [tab, setTab] = useState(store.get("bananas-tab", "notes"));
+  const [ending, setEnding] = useState(0);
+  const notesScroll = useRef(), tScroll = useRef(), singleScroll = useRef();
+  const lastId = useRef(0);
+
+  useEffect(() => { setM(null); setLines(null); setErr(null); lastId.current = 0; setEnding(0); }, [id]);
+  useEffect(() => { store.set("bananas-tab", tab); }, [tab]);
+  useEffect(() => { if (line) setTab("transcript"); }, [line]);
+
+  const live = !!(m?.live || (status?.live && status.live.id === id));
+  const waiting = m && !live && m.minutes_status === "pending";
+  usePoll(async (alive) => {
+    const [mm, ls] = await Promise.all([
+      api(`/api/meetings/${id}`),
+      api(`/api/meetings/${id}/transcript?since=${lastId.current}`),
+    ]);
+    if (!alive()) return;
+    setM(mm);
+    if (ls.length) lastId.current = ls[ls.length - 1].id;
+    setLines((old) => (old && ls.length ? [...old, ...ls] : old && !ls.length ? old : ls));
+    setErr(null);
+  }, live ? 2500 : waiting ? 8000 : 0, [id, live, waiting]);
+
+  useEffect(() => {
+    if (m) document.title = `${meetingTitle(m)} · Bananas`;
+    return () => { document.title = "Bananas"; };
+  }, [m?.title, m?.id]);
+
+  const jump = (lineId) => go(`#/m/${id}?line=${lineId}`, true);
+  const endMeeting = async () => {
+    if (!ending) { setEnding(1); setTimeout(() => setEnding((e) => (e === 1 ? 0 : e)), 4000); return; }
+    setEnding(2);
+    try { await api("/api/live/end", { method: "POST" }); showToast("Meeting ended. Writing the minutes."); onMeetingChanged(); }
+    catch (e) { showToast(e.message); setEnding(0); }
+  };
+
+  if (err) return html`<div class="empty"><h2>Couldn't load this meeting</h2><p>${err}</p></div>`;
+  if (!m) return html`<div class="mhead"><div class="skeleton" style="width:40%;height:24px"></div><div class="skeleton" style="width:25%"></div></div>`;
+
+  const mins = minutesBetween(m.started_at, m.ended_at || (lines?.length ? lines[lines.length - 1].t_start : null));
+  const notes = html`<${Notes} m=${m} lines=${lines} bot=${status?.bot} onJump=${jump} onChange=${setM} />`;
+  const transcript = (ref) => html`<${Transcript} m=${m} lines=${lines} focusLine=${line} scrollRef=${ref} live=${live} />`;
+
+  return html`
+    <div class="mhead">
+      <div class="mtop">
+        <div class="grow">
+          <h1>${meetingTitle(m)}</h1>
+          <div class="row">
+            ${live && html`<span class="chip live">Live</span>`}
+            <span>${fmtDate(m.started_at)}, ${fmtTime(m.started_at)}${m.ended_at ? `–${fmtTime(m.ended_at)}` : ""}</span>
+            ${mins != null && html`<span class="dot"></span><span>${fmtDuration(mins)}</span>`}
+            ${m.channel && html`<span class="dot"></span><span>${m.channel}</span>`}
+            ${m.participants.length > 0 && html`<span class="dot"></span><span class="avatars">${m.participants.map((p) => html`<${Avatar} name=${p} />`)}</span>
+              <span>${m.participants.join(", ")}</span>`}
+          </div>
+        </div>
+        <div class="actions">
+          ${live && status?.bot && html`<button class=${`btn ${ending ? "danger" : ""}`} disabled=${ending === 2} onClick=${endMeeting}>
+            <${Icon} name="stop" />${ending ? "Click again to end" : "End meeting"}</button>`}
+          <${ExportMenu} id=${m.id} />
+        </div>
+      </div>
+      <div class="tabs show-tabs only-sm" role="tablist">
+        <button role="tab" aria-selected=${tab === "notes"} class=${tab === "notes" ? "on" : ""} onClick=${() => setTab("notes")}>Notes</button>
+        <button role="tab" aria-selected=${tab === "transcript"} class=${tab === "transcript" ? "on" : ""} onClick=${() => setTab("transcript")}>
+          Transcript<span class="n">${lines ? lines.length : ""}</span></button>
+      </div>
+    </div>
+    <div class="split both" style="border-top:1px solid var(--border)">
+      <section><div class="scroll" ref=${notesScroll}>${notes}</div></section>
+      <section><div class="scroll" ref=${tScroll}>${transcript(tScroll)}</div></section>
+    </div>
+    <div class="single only-sm">
+      <div class="scroll" ref=${singleScroll}>${tab === "notes" ? notes : transcript(singleScroll)}</div>
+    </div>`;
+}
+
+// ====================================================================== action items page
+function ActionsPage({ onCount }) {
+  const [status, setStatus] = useState(store.get("bananas-actions", "open"));
+  const [owner, setOwner] = useState("");
+  const [rows, setRows] = useState(null);
+  useEffect(() => { store.set("bananas-actions", status); }, [status]);
+  usePoll(async (alive) => {
+    const r = await api(`/api/actions?status=${status}`);
+    if (alive()) setRows(r);
+  }, 15000, [status]);
+  const owners = useMemo(() => [...new Set((rows || []).map((r) => r.owner || "No owner"))].sort(), [rows]);
+  const groups = useMemo(() => {
+    const g = new Map();
+    for (const r of rows || []) {
+      const o = r.owner || "No owner";
+      if (owner && o !== owner) continue;
+      if (!g.has(o)) g.set(o, []);
+      g.get(o).push(r);
+    }
+    return [...g.entries()].sort((a, b) => b[1].length - a[1].length);
+  }, [rows, owner]);
+  const toggle = async (a) => {
+    const next = a.status === "done" ? "open" : "done";
+    setRows((rs) => rs.map((x) => (x.id === a.id ? { ...x, status: next } : x)));
+    try { await api(`/api/actions/${a.id}`, { method: "POST", body: { status: next } }); onCount(); }
+    catch (e) { showToast(e.message); }
+  };
+  useEffect(() => { document.title = "Action items · Bananas"; }, []);
+  return html`<div class="scroll"><div class="page">
+    <h1>Action items</h1>
+    <p class="lead">Everything the team agreed to do, across all meetings. Tick them off as they get done.</p>
+    <div class="filters">
+      <div class="seg" role="group">${["open", "done", "all"].map((s) => html`<button class=${status === s ? "on" : ""} aria-pressed=${status === s}
+        onClick=${() => setStatus(s)}>${s[0].toUpperCase() + s.slice(1)}</button>`)}</div>
+      ${owners.length > 1 && html`<select class="sel" value=${owner} onChange=${(e) => setOwner(e.target.value)} aria-label="Owner">
+        <option value="">Everyone</option>${owners.map((o) => html`<option value=${o}>${o}</option>`)}</select>`}
+    </div>
+    ${!rows && html`<div class="skeleton"></div><div class="skeleton" style="width:70%"></div>`}
+    ${rows && !groups.length && html`<div class="empty"><h2>${status === "open" ? "Nothing open" : "Nothing here"}</h2>
+      <p>${status === "open" ? "No open action items. Nice." : "No action items match."}</p></div>`}
+    ${groups.map(([o, items]) => html`<div class="owner-group">
+      <h2><${Avatar} name=${o} />${o}<span class="muted" style="font-weight:500">${items.length}</span></h2>
+      <div class="rows">${items.map((a) => html`<div class=${`rowi ${a.status === "done" ? "done" : ""}`}>
+        <input type="checkbox" class="check" checked=${a.status === "done"} onChange=${() => toggle(a)} aria-label=${`Mark "${a.task}" done`} />
+        <div class="grow"><div class="task">${a.task}</div>
+          <div class="sub">${a.due && a.due !== "no date" ? `Due ${a.due} · ` : ""}<a href=${`#/m/${a.meeting_id}`}>${a.title || "Meeting"}, ${fmtDay(a.started_at)}</a></div></div>
+      </div>`)}</div>
+    </div>`)}
+  </div></div>`;
+}
+
+// ====================================================================== search page
+function SearchPage({ q }) {
+  const [res, setRes] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    setRes(null);
+    if (!q.trim()) { setRes([]); return; }
+    api(`/api/search?q=${encodeURIComponent(q)}`).then((r) => alive && setRes(r)).catch(() => alive && setRes([]));
+    document.title = `“${q}” · Bananas`;
+    return () => { alive = false; };
+  }, [q]);
+  const terms = searchTerms(q);
+  const groups = useMemo(() => {
+    const g = new Map();
+    for (const r of res || []) {
+      if (!g.has(r.meeting_id)) g.set(r.meeting_id, { title: r.title, started_at: r.started_at, items: [] });
+      g.get(r.meeting_id).items.push(r);
+    }
+    return [...g.entries()];
+  }, [res]);
+  return html`<div class="scroll"><div class="page">
+    <h1>Search</h1>
+    <p class="lead">${res ? `${res.length}${res.length >= 150 ? "+" : ""} result${res.length === 1 ? "" : "s"} for “${q}”` : `Searching for “${q}”…`}</p>
+    ${res && !res.length && html`<div class="empty"><h2>No matches</h2><p>Every word has to appear in the same line. Try fewer or different words.</p></div>`}
+    ${groups.map(([mid, g]) => html`<div class="rgroup">
+      <h2><a href=${`#/m/${mid}`}>${g.title || "Untitled meeting"}</a><span class="muted" style="font-weight:500;font-size:12.5px">${fmtDate(g.started_at)}</span></h2>
+      <div class="rows">${g.items.slice(0, 12).map((r) => html`<a class="result" href=${r.utterance_id ? `#/m/${mid}?line=${r.utterance_id}` : `#/m/${mid}`}>
+        <div class="who">${r.kind === "notes" ? html`<span class="chip">Notes</span>` : html`<${Avatar} name=${r.speaker} /><span>${r.speaker}</span><span class="dot"></span><span>${fmtTime(r.at)}</span>`}</div>
+        <div>${highlight(r.text, terms)}</div></a>`)}
+        ${g.items.length > 12 && html`<a class="result muted" href=${`#/m/${mid}`}>${g.items.length - 12} more in this meeting…</a>`}
+      </div>
+    </div>`)}
+  </div></div>`;
+}
+
+
+// ====================================================================== mind map page
+const LEVEL = {
+  strong: { label: "Strong", color: "var(--good)" },
+  decent: { label: "Decent", color: "var(--accent)" },
+  thin: { label: "Thin", color: "var(--warn)" },
+  gap: { label: "Gap", color: "var(--bad)" },
+};
+const KIND = {
+  brief: { label: "From the company brief", color: "var(--info)" },
+  decision: { label: "Decisions", color: "var(--accent)" },
+  action: { label: "Open action items", color: "var(--good)" },
+  question: { label: "Open questions", color: "var(--bad)" },
+  suggested: { label: "Suggested for the brief (not added yet)", color: "var(--text-3)" },
+};
+function ago(s) {
+  const d = dt(s);
+  if (!d) return "never";
+  const days = Math.floor((Date.now() - d) / 86400000);
+  return days <= 0 ? "today" : days === 1 ? "yesterday" : days < 30 ? `${days} days ago` : fmtDay(s);
+}
+
+function MindMap({ data, sel, onSel }) {
+  const W = 1000, H = 640, cx = W / 2, cy = H / 2;
+  const n = data.areas.length;
+  const nodes = data.areas.map((a, i) => {
+    const ang = -Math.PI / 2 + (i * 2 * Math.PI) / n;
+    const x = cx + Math.cos(ang) * 300, y = cy + Math.sin(ang) * 215;
+    const leaves = [
+      ...a.brief.fields.map((f) => ({ kind: "brief", text: f.label ? `${f.label}: ${f.value}` : f.value })),
+      ...a.items,
+    ].slice(0, 9);
+    // Leaves fan out from their own node, pointing away from the centre.
+    const spread = leaves.length > 1 ? Math.min(0.32, 2.2 / (leaves.length - 1)) : 0;
+    return {
+      a, ang, x, y,
+      leaves: leaves.map((l, j) => {
+        const la = ang + (j - (leaves.length - 1) / 2) * spread;
+        const r = j % 2 ? 78 : 100;
+        return { ...l, x: x + Math.cos(la) * r * 1.15, y: y + Math.sin(la) * r * 0.8 };
+      }),
+    };
+  });
+  const R = 40, C = 2 * Math.PI * R;
+  return html`<svg class="mm" viewBox=${`0 0 ${W} ${H}`} role="img" aria-label="Mind map of what Bananas knows about the business">
+    ${nodes.map((nd) => html`<g class=${sel && sel !== nd.a.key ? "dim" : ""}>
+      ${nd.leaves.map((l) => html`<line x1=${nd.x} y1=${nd.y} x2=${l.x} y2=${l.y} class="mm-twig" />`)}
+      <path class="mm-branch" d=${`M${cx},${cy} Q${(cx + nd.x) / 2 + Math.sin(nd.ang) * 30},${(cy + nd.y) / 2 - Math.cos(nd.ang) * 30} ${nd.x},${nd.y}`}
+        style=${`stroke:${LEVEL[nd.a.level].color}`} />
+      ${nd.leaves.map((l) => html`<circle cx=${l.x} cy=${l.y} r="8" class="mm-leaf" style=${`fill:${KIND[l.kind].color}`}><title>${KIND[l.kind].label}: ${l.text}</title></circle>`)}
+    </g>`)}
+    <g class="mm-center" onClick=${() => onSel(null)}>
+      <circle cx=${cx} cy=${cy} r="70" class="mm-core" />
+      <image href="/static/logo.svg" x=${cx - 22} y=${cy - 56} width="44" height="44" />
+      <text x=${cx} y=${cy + 16} class="mm-big">${data.overall}%</text>
+      <text x=${cx} y=${cy + 36} class="mm-small">understood</text>
+    </g>
+    ${nodes.map((nd) => {
+      const on = sel === nd.a.key;
+      const below = Math.sin(nd.ang) < 0.3;   // label on the side facing the centre, away from the leaves
+      return html`<g class=${`mm-node ${on ? "on" : ""} ${sel && !on ? "dim" : ""}`} tabindex="0" role="button"
+        aria-label=${`${nd.a.name}: ${nd.a.score} out of 100, ${LEVEL[nd.a.level].label}`}
+        onClick=${() => onSel(on ? null : nd.a.key)} onKeyDown=${(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onSel(on ? null : nd.a.key))}>
+        <circle cx=${nd.x} cy=${nd.y} r=${R + 9} class="mm-halo" />
+        <circle cx=${nd.x} cy=${nd.y} r=${R} class="mm-track" />
+        ${nd.a.score > 0 && html`<circle cx=${nd.x} cy=${nd.y} r=${R} class="mm-ring" style=${`stroke:${LEVEL[nd.a.level].color}`}
+          stroke-dasharray=${`${(C * nd.a.score) / 100} ${C}`} transform=${`rotate(-90 ${nd.x} ${nd.y})`} />`}
+        <text x=${nd.x} y=${nd.y + 6} class="mm-score">${nd.a.score}</text>
+        <text x=${nd.x} y=${below ? nd.y + R + 24 : nd.y - R - 14} class="mm-label">${nd.a.name}</text>
+      </g>`;
+    })}
+  </svg>`;
+}
+
+function AreaPanel({ a, onBack }) {
+  const groups = ["decision", "action", "question", "suggested"].map((k) => [k, a.items.filter((i) => i.kind === k)]).filter(([, v]) => v.length);
+  return html`<div class="card mm-panel">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
+      <button class="btn ghost icon sm" aria-label="All areas" title="All areas" onClick=${onBack}><${Icon} name="back" /></button>
+      <h2 style="margin:0;font-size:18px" class="grow">${a.name}</h2>
+      <span class="chip" style=${`background:color-mix(in srgb, ${LEVEL[a.level].color} 18%, transparent);color:var(--text)`}>${LEVEL[a.level].label} · ${a.score}</span>
+    </div>
+    <div class="bar"><span style=${`width:${a.score}%;background:${LEVEL[a.level].color}`}></span></div>
+    <p class="muted" style="margin:8px 0 0;font-size:12.5px">
+      Brief: ${a.brief.filled} of ${a.brief.total} filled · ${a.meetings} meeting${a.meetings === 1 ? "" : "s"} · ${a.decisions} decision${a.decisions === 1 ? "" : "s"}
+      · last discussed ${ago(a.last_discussed)}${a.open_questions ? ` · ${a.open_questions} open question${a.open_questions === 1 ? "" : "s"}` : ""}</p>
+    ${a.score < 75 && html`<div class="banner info" style="margin-top:12px;font-weight:500;font-size:13px"><span class="grow"><b>To improve:</b> ${a.hint}
+      ${a.brief.missing.length > 0 && html` Missing in the brief: ${a.brief.missing.join(", ")}.`}</span></div>`}
+    <h3 class="mm-h"><span class="kdot" style="background:var(--info)"></span>${KIND.brief.label}</h3>
+    ${a.brief.fields.length ? html`<ul class="items">${a.brief.fields.map((f) => html`<li><div class="body-t">${f.label && html`<b>${f.label}: </b>`}${f.value}</div></li>`)}</ul>`
+      : html`<p class="muted" style="margin:0">Nothing in the brief for ${a.section} yet.</p>`}
+    ${groups.map(([k, items]) => html`<h3 class="mm-h"><span class="kdot" style=${`background:${KIND[k].color}`}></span>${KIND[k].label}<span class="n">${items.length}</span></h3>
+      <ul class="items">${items.slice(0, 15).map((i) => html`<li><div class="body-t">${i.text}
+        <div class="sub">${i.who && html`<span>${i.who}</span><span class="dot"></span>`}<a href=${`#/m/${i.meeting_id}`}>${i.meeting || "Meeting"}, ${fmtDay(i.at)}</a></div></div></li>`)}</ul>`)}
+  </div>`;
+}
+
+function MindPage() {
+  const [data, setData] = useState(null);
+  const [sel, setSel] = useState(null);
+  usePoll(async (alive) => { const d = await api("/api/mindmap"); if (alive()) setData(d); }, 30000, []);
+  useEffect(() => { document.title = "Mind map · Bananas"; }, []);
+  if (!data) return html`<div class="scroll"><div class="page"><div class="skeleton" style="height:400px"></div></div></div>`;
+  const area = data.areas.find((a) => a.key === sel);
+  const sorted = [...data.areas].sort((x, y) => x.score - y.score);
+  return html`<div class="scroll"><div class="page wide">
+    <h1>What Bananas knows</h1>
+    <p class="lead">How well Bananas understands each part of the business, from your company brief and ${data.meetings_with_minutes} meeting${data.meetings_with_minutes === 1 ? "" : "s"} with notes.
+      ${data.onboarding && ` Onboarding: ${data.onboarding}.`} Click an area to see what it knows.</p>
+    ${!data.brief_found && html`<div class="banner" style="margin-bottom:14px"><span class="grow">No company brief found in the brain folder yet. Run the onboarding interview so Bananas learns the basics.</span></div>`}
+    <div class="mm-wrap">
+      <div class="card mm-card">
+        <${MindMap} data=${data} sel=${sel} onSel=${setSel} />
+        <div class="legend">${Object.entries(KIND).map(([k, v]) => html`<span><span class="kdot" style=${`background:${v.color}`}></span>${v.label.replace(" (not added yet)", "")}</span>`)}</div>
+      </div>
+      <div class="mm-side">
+        ${area ? html`<${AreaPanel} a=${area} onBack=${() => setSel(null)} />` : html`<div class="card">
+          <h3>Weakest areas first</h3>
+          <div class="score-list">${sorted.map((a) => html`<button class="score-row" onClick=${() => setSel(a.key)}>
+            <span class="grow" style="text-align:left">${a.name}</span>
+            <span class="bar sm"><span style=${`width:${a.score}%;background:${LEVEL[a.level].color}`}></span></span>
+            <span class="num">${a.score}</span></button>`)}</div>
+          <p class="muted" style="margin:12px 0 0;font-size:12.5px">Scores combine how much of the brief is filled in (half), how many meetings and decisions touched the area, and how recently. Open questions lower it a little.</p>
+        </div>`}
+      </div>
+    </div>
+  </div></div>`;
+}
+
+// ====================================================================== home / empty
+function Welcome() {
+  return html`<div class="scroll"><div class="empty">
+    <img src="/static/logo.svg" alt="" />
+    <h2>No meetings yet</h2>
+    <p>Join a Discord voice channel and type <code>/bananas join</code>. Bananas transcribes the call, and when it ends the
+      transcript and minutes show up here.</p>
+    <p class="muted">Everything on this page comes from the database on this PC. Only this PC can open it.</p>
+  </div></div>`;
+}
+
+// ====================================================================== app
+function App() {
+  const route = useRoute();
+  const [meetings, setMeetings] = useState(null);
+  const [status, setStatus] = useState(null);
+  const [openCount, setOpenCount] = useState(null);
+  const [drawer, setDrawer] = useState(false);
+  const [tick, setTick] = useState(0);
+  const searchRef = useRef();
+  const refresh = useCallback(() => setTick((t) => t + 1), []);
+
+  usePoll(async (alive) => {
+    const [ms, st, acts] = await Promise.all([api("/api/meetings"), api("/api/status"), api("/api/actions?status=open")]);
+    if (!alive()) return;
+    setMeetings(ms); setStatus(st); setOpenCount(acts.length);
+  }, status?.live ? 4000 : 15000, [tick, !!status?.live]);
+
+  // Home: open the newest meeting.
+  useEffect(() => {
+    if (route.page === "home" && meetings?.length) go(`#/m/${meetings[0].id}`, true);
+  }, [route.page, meetings?.length]);
+
+  useEffect(() => {
+    const on = (e) => {
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
+      if (e.key === "/" && !typing) { e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); }
+      else if (e.key === "Escape") setDrawer(false);
+      else if ((e.key === "j" || e.key === "k") && !typing && !e.ctrlKey && !e.metaKey && meetings?.length) {
+        const i = meetings.findIndex((m) => m.id === route.id);
+        const n = Math.max(0, Math.min(meetings.length - 1, (i < 0 ? -1 : i) + (e.key === "j" ? 1 : -1)));
+        go(`#/m/${meetings[n].id}`);
+      }
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  }, [meetings, route.id]);
+
+  let main;
+  if (route.page === "actions") main = html`<${ActionsPage} onCount=${refresh} />`;
+  else if (route.page === "mind") main = html`<${MindPage} />`;
+  else if (route.page === "search") main = html`<${SearchPage} q=${route.q} />`;
+  else if (route.page === "meeting") main = html`<${MeetingView} key=${route.id} id=${route.id} line=${route.line} status=${status} onMeetingChanged=${refresh} />`;
+  else if (meetings && !meetings.length) main = html`<${Welcome} />`;
+  else main = null;
+
+  return html`<div class="app">
+    <${TopBar} route=${route} status=${status} setStatus=${setStatus} searchRef=${searchRef} onMenu=${() => setDrawer(!drawer)} />
+    <div class="body">
+      <${Sidebar} meetings=${meetings} route=${route} open=${drawer} openCount=${openCount} onPick=${() => setDrawer(false)} />
+      <div class=${`scrim ${drawer ? "open" : ""}`} onClick=${() => setDrawer(false)}></div>
+      <main class="main">${main}</main>
+    </div>
+    <${Toast} />
+  </div>`;
+}
+
+try {
+  const t = store.get("bananas-theme", "system");
+  if (t !== "system") document.documentElement.setAttribute("data-theme", t);
+} catch { /* ignore */ }
+render(html`<${App} />`, document.getElementById("root"));

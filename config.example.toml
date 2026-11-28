@@ -1,0 +1,69 @@
+# Bananas settings. Copy this file to config.toml (setup does it for you) and edit.
+# Secrets (the Discord bot token) go in .env, not here.
+
+[discord]
+# Text channel name where Bananas posts the live transcript, answers and minutes.
+# If it doesn't exist, Bananas posts in the channel where /bananas join was used.
+text_channel = "bananas"
+# Post every transcribed line to the text channel as it happens.
+post_live_transcript = true
+
+[agent]
+# Folder holding the agent's mind: CLAUDE.md, agent/*.md, context/ and skills.
+# Created from brain-template/ on first run. It holds your company's details, so it is
+# git-ignored and stays on this PC. Meeting notes are never written here: they go in the database.
+brain_dir = "brain"
+# Words that wake Bananas at the start of a sentence.
+wake_words = ["bananas", "banana", "hey bananas", "ok bananas"]
+# Names and terms that are never redacted (business names, products, nicknames).
+# Discord names of everyone in the call are kept automatically.
+keep_terms = ["Bananas"]   # company and product names go in brain/keep-terms.txt
+
+[claude]
+# Path to the Claude Code command. Leave empty to find "claude" on your PATH.
+command = ""
+# Model and effort for live answers. "sonnet" is fast and easy on a Pro plan.
+live_model = "sonnet"
+live_effort = "low"
+# Model and effort for the minutes after the call.
+minutes_model = "sonnet"
+minutes_effort = "medium"
+
+[transcription]
+# "auto" uses your NVIDIA GPU when it's available, otherwise the CPU.
+device = "auto"
+# large-v3-turbo on a GPU; on a CPU (or a Mac) "small" keeps up in real time.
+gpu_model = "large-v3-turbo"
+cpu_model = "small"
+# "en" for English only, "hi" for Hindi, or "" to detect per sentence (for mixed calls).
+language = ""
+
+[redaction]
+# spaCy model used to find names. en_core_web_lg is the most accurate; en_core_web_sm is small.
+spacy_model = "en_core_web_lg"
+# Extra words that are always redacted (e.g. a client's name you never want sent).
+always_redact = []
+
+[voice]
+# Piper voice name (downloaded by setup into models/).
+piper_voice = "en_US-lessac-medium"
+# Speaking speed: 1.0 is normal, lower is faster.
+length_scale = 0.95
+
+[storage]
+# Folder for the local database (SQLite: data/bananas.db) and logs. Everything Bananas remembers
+# (transcripts, minutes, decisions, action items) lives in that one database on this PC.
+# Never shared, never committed to Git.
+data_dir = "data"
+
+[mcp]
+# Local port for the MCP server that Claude Code uses to look things up. Localhost only.
+port = 8765
+
+[dashboard]
+# A page for reviewing meetings, transcripts and notes, served by Bananas on this PC only
+# (http://127.0.0.1:8766). Nothing outside this computer can open it.
+enabled = true
+port = 8766
+# Open it in your browser when Bananas starts.
+open_browser = true
