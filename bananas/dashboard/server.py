@@ -189,10 +189,16 @@ class Data:
             sql += " WHERE a.status = ?"
             args = (status,)
         rows = self.q(sql + " ORDER BY m.started_at DESC, a.id", args)
+        # The newest task Bananas has for each item, so the page can show where it stands.
+        tasks: dict[int, dict] = {}
+        if self.q("SELECT 1 FROM sqlite_master WHERE name = 'tasks'"):
+            for t in self.q("SELECT id, action_item_id, status FROM tasks WHERE action_item_id IS NOT NULL ORDER BY id"):
+                tasks[t["action_item_id"]] = {"id": t["id"], "status": t["status"]}
         cache: dict[int, Any] = {}
         for row in rows:
             r = cache.setdefault(row["meeting_id"], self.restorer(row["meeting_id"]))
             row["task"], row["title"] = r(row["task"]), r(row["title"])
+            row["bananas_task"] = tasks.get(row["id"])
         return rows
 
     def set_action_status(self, item_id: int, status: str) -> bool:

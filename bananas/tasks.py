@@ -56,6 +56,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     utilization REAL
 );
 CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status);
+CREATE TABLE IF NOT EXISTS task_meetings (   -- meetings whose action items were already turned into tasks
+    meeting_id INTEGER PRIMARY KEY,
+    done_at TEXT NOT NULL
+);
 """
 
 STATUSES = ("queued", "held", "running", "done", "partial", "needs_person", "failed", "cancelled")
@@ -177,13 +181,16 @@ class Tasks:
         self.kick()
         return int(cur.lastrowid)
 
-    def from_minutes(self, meeting_id: int) -> list[int]:
-        """Action items owned by Bananas become tasks. The first max_per_meeting start on their own."""
+    def from_minutes(self, meeting_id: int, earlier: bool = False) -> list[int]:
+        """Action items owned by Bananas become tasks. The first max_per_meeting start on their own.
+        `earlier`: a meeting from before tasks existed. Its open items wait for you to press Run."""
         if not self.s.tasks_enabled:
             return []
         row = self.store.meeting(meeting_id)
         if not row:
             return []
+        self.store._exec("INSERT OR IGNORE INTO task_meetings (meeting_id, done_at) VALUES (?, ?)",
+                         (meeting_id, now().isoformat()))
         mapping = self.store.mapping(meeting_id)
         old = self._q("SELECT action_item_id, task FROM tasks WHERE meeting_id = ?", (meeting_id,))
         have = {r["action_item_id"] for r in old}
@@ -197,6 +204,8 @@ class Tasks:
         for n, a in enumerate(rows):
             if a["id"] in have or not is_bananas(a["owner"], self.s.wake_words):
                 continue
+            if earlier and a["status"] != "open":
+                continue
             text = PLACEHOLDER_RE.sub(lambda x: mapping.get(x.group(0), x.group(0)), a["task"])
             if a["due"] and a["due"] not in ("no date", ""):
                 text += f" (due {a['due']})"
@@ -205,9 +214,12 @@ class Tasks:
             # Rows are saved in the order the minutes listed them, so the same position is the same item.
             who = str(listed[n].get("asked_by") or "") if n < len(listed) and isinstance(listed[n], dict) else ""
             who = PLACEHOLDER_RE.sub(lambda x: mapping.get(x.group(0), x.group(0)), who)
-            hold = len(ids) >= self.s.task_max_per_meeting
-            ids.append(self.add(text, asked_by=who, meeting_id=meeting_id, action_item_id=a["id"],
-                                channel_id=row["text_channel_id"], hold=hold))
+            hold = earlier or len(ids) >= self.s.task_max_per_meeting
+            tid = self.add(text, asked_by=who, meeting_id=meeting_id, action_item_id=a["id"],
+                           channel_id=row["text_channel_id"], hold=hold)
+            if earlier:
+                self._set(tid, note="From a meeting before Bananas did tasks. Press Run to start it.")
+            ids.append(tid)
         if ids:
             log.info("Meeting %s: %d task(s) for Bananas", meeting_id, len(ids))
         return ids
@@ -265,10 +277,25 @@ class Tasks:
         return True
 
     # ================================================================ worker
+    def backfill(self) -> list[int]:
+        """Meetings written up before tasks existed: their open items for Bananas show up as tasks that wait
+        for Run, once, so nothing old starts on its own and a task you delete stays deleted."""
+        ids: list[int] = []
+        for m in self._q("SELECT id FROM meetings WHERE minutes_status = 'done' AND id NOT IN"
+                         " (SELECT meeting_id FROM task_meetings) ORDER BY id"):
+            ids += self.from_minutes(int(m["id"]), earlier=True)
+        if ids:
+            log.info("Added %d task(s) from earlier meetings; they wait for Run", len(ids))
+        return ids
+
     def start(self) -> None:
         # A task that was running when Bananas stopped starts again.
         self.store._exec("UPDATE tasks SET status = 'queued', note = 'Restarted after Bananas restarted.'"
                          " WHERE status = 'running'")
+        try:
+            self.backfill()
+        except Exception:
+            log.exception("Adding tasks from earlier meetings failed")
         if not self._worker or self._worker.done():
             self._worker = asyncio.create_task(self._loop())
         self.kick()

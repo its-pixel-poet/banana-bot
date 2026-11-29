@@ -262,3 +262,35 @@ def test_dashboard_lists_tasks_without_the_bot(env):
     r = c.post("/api/tasks", json={"task": "Compare two editors"},
                headers={"host": "127.0.0.1:8766", "origin": "http://127.0.0.1:8766", "x-bananas": "1"})
     assert r.status_code == 409                                         # tasks need the bot running
+
+
+def test_earlier_meetings_become_tasks_that_wait_for_run(env):
+    done = env.store._query("SELECT id FROM action_items WHERE meeting_id = ? ORDER BY id", (env.mid,))[3]["id"]
+    env.store._exec("UPDATE action_items SET status = 'done' WHERE id = ?", (done,))
+    ids = env.tasks.backfill()
+    rows = [env.tasks.get(i) for i in ids]
+    assert len(ids) == 3                                                   # the done item is skipped
+    assert {r["status"] for r in rows} == {"held"}                         # nothing old starts on its own
+    assert "before Bananas did tasks" in rows[0]["note"]
+    env.tasks.delete(ids[0])
+    assert env.tasks.backfill() == []                                      # only once: deleted stays deleted
+    assert env.tasks.run_now(ids[1]) and env.tasks.get(ids[1])["status"] == "queued"
+
+
+def test_new_minutes_are_not_backfilled_again(env):
+    assert len(env.tasks.from_minutes(env.mid)) == 4
+    assert env.tasks.backfill() == []
+
+
+def test_action_items_show_bananas_task_status(env):
+    pytest.importorskip("starlette")
+    from starlette.testclient import TestClient
+
+    from bananas.dashboard.server import build_app
+
+    tid = env.tasks.from_minutes(env.mid)[0]
+    c = TestClient(build_app(env.store, 8766), base_url="http://127.0.0.1:8766")
+    rows = c.get("/api/actions?status=all", headers={"host": "127.0.0.1:8766"}).json()
+    mine = [r for r in rows if r["bananas_task"]]
+    assert len(mine) == 4 and {"id": tid, "status": "queued"} in [r["bananas_task"] for r in mine]
+    assert next(r for r in rows if r["owner"] == "Asha")["bananas_task"] is None

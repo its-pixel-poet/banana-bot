@@ -628,8 +628,10 @@ function ActionsPage({ onCount }) {
         <input type="checkbox" class="check" checked=${a.status === "done"} onChange=${() => toggle(a)} aria-label=${`Mark "${a.task}" done`} />
         <div class="grow"><div class="task">${a.task}</div>
           <div class="sub">${a.due && a.due !== "no date" ? `Due ${a.due} · ` : ""}<a href=${`#/m/${a.meeting_id}`}>${a.title || "Meeting"}, ${fmtDay(a.started_at)}</a></div></div>
-        ${a.status === "open" && !isBot(a.owner) && html`<button class="btn sm ghost" title="Bananas researches or drafts it now, with web search"
-          onClick=${() => assign(a)}>Give to Bananas</button>`}
+        ${a.bananas_task ? html`<a class=${`chip ${(TASK_STATUS[a.bananas_task.status] || ["", "tag"])[1]}`} href=${`#/tasks/${a.bananas_task.id}`}
+            title="Open Bananas' task">Bananas: ${(TASK_STATUS[a.bananas_task.status] || [a.bananas_task.status])[0]}</a>`
+          : a.status === "open" && html`<button class="btn sm ghost" title="Bananas researches or drafts it now, with web search"
+          onClick=${() => assign(a)}>${isBot(a.owner) ? "Start task" : "Give to Bananas"}</button>`}
       </div>`)}</div>
     </div>`)}
   </div></div>`;
@@ -672,7 +674,7 @@ function Markdown({ text }) {
 }
 
 const TASK_STATUS = {
-  queued: ["Waiting", "warn"], held: ["Press Run", "tag"], running: ["Working", "warn pulse"], done: ["Done", "good"],
+  queued: ["Waiting", "warn"], held: ["Not started", "tag"], running: ["Working", "warn pulse"], done: ["Done", "good"],
   partial: ["Partly done", "warn"], needs_person: ["Needs a person", "bad"], failed: ["Failed", "bad"], cancelled: ["Cancelled", "tag"],
 };
 
@@ -755,13 +757,23 @@ function TasksPage({ id, onCount }) {
     catch (e) { showToast(e.message); }
     setBusy(false);
   };
+  const runTask = async (t) => {
+    try { await api(`/api/tasks/${t.id}/run`, { method: "POST" }); showToast("Queued. Bananas starts as soon as it can."); refresh(); }
+    catch (e) { showToast(e.message); }
+  };
   const open = data?.tasks.find((t) => t.id === id);
+  const counts = (data?.tasks || []).reduce((c, t) => ({ ...c, [t.status]: (c[t.status] || 0) + 1 }), {});
   const lim = data?.limits;
   return html`<div class="scroll"><div class="page">
     <h1>Tasks</h1>
     <p class="lead">What Bananas works on after your calls: anything the team asked it to look into. It uses what it knows plus web search, and reports back here and in Discord. Facts it finds wait for you before they're remembered.</p>
     ${lim && html`<p class="muted small">Limits: ${lim.per_meeting} task${lim.per_meeting === 1 ? "" : "s"} start on their own per meeting, ${lim.turns} steps and ${lim.minutes} minutes each, none while a call is on or once ${lim.usage}% of your 5-hour Claude limit is used.${lim.auto_run ? "" : " Tasks wait for you to press Run."} Change them in config.toml under [tasks].</p>`}
-    ${data?.waiting && data.tasks.some((t) => t.status === "queued") && html`<p><span class="chip warn">${data.waiting}</span></p>`}
+    ${data && html`<div class="task-status card">
+      ${!data.limits ? html`<span class="chip bad">Bananas isn't running</span><span>Start it with start.bat to run tasks. You can still read the reports.</span>`
+        : data.running ? html`<span class="chip warn pulse">Working</span><span>Bananas is on a task now.${counts.queued ? ` ${counts.queued} more waiting in line.` : ""}</span>`
+        : counts.queued ? html`<span class="chip warn">Waiting</span><span>${data.waiting || `${counts.queued} task${counts.queued === 1 ? "" : "s"} will start in a moment.`}</span>`
+        : html`<span class="chip good">Idle</span><span>Nothing is running.${counts.held ? ` ${counts.held} task${counts.held === 1 ? " waits" : "s wait"} for you to press Run.` : " New tasks start when a call's minutes are written."}</span>`}
+    </div>`}
     <div class="card task-add">
       <div class="kb-tools"><input class="inp grow" type="text" placeholder="Give Bananas a task, e.g. Compare the top 3 AI video editors for agencies" value=${text}
         onInput=${(e) => setText(e.target.value)} onKeyDown=${(e) => e.key === "Enter" && text.trim().length >= 8 && !busy && add()} aria-label="New task" />
@@ -779,6 +791,8 @@ function TasksPage({ id, onCount }) {
             <div class="sub">${[t.asked_by, t.meeting_title && `${t.meeting_title}${t.meeting_at ? `, ${fmtDay(t.meeting_at)}` : ""}`, !t.meeting_id && fmtDay(t.created_at)].filter(Boolean).join(" · ")}</div></div>
           ${t.review?.status === "review" && html`<span class="chip">Facts to review</span>`}
           <span class=${`chip ${cls}`}>${label}</span>
+          ${t.status === "held" && data.limits && html`<button class="btn sm primary" title="Uses your Claude plan"
+            onClick=${(e) => { e.preventDefault(); e.stopPropagation(); runTask(t); }}>Run</button>`}
         </a>
         ${on && html`<${TaskDetail} t=${t} areas=${areas} onChange=${refresh} />`}
       </div>`;
