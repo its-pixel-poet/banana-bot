@@ -61,3 +61,13 @@ class Meeting:
     memory_sent: bool = False        # past-meeting memory included in the first question
     notice_given: bool = False       # transcription notice already posted for the people at the start
     ended: bool = False
+    # Answers to "what do you think?" come from a second, deeper model with its own conversation.
+    view_session: "ClaudeSession | None" = None
+    view_last_sent: int = 0
+    view_disabled: bool = False      # the deeper model isn't available: use the live one
+    # Long calls: a rolling summary of everything older than the last few minutes.
+    summary: str = ""
+    summary_upto: int = 0            # last utterance id the summary covers
+    line_vecs: dict = field(default_factory=dict)   # utterance id -> vector, for finding earlier lines
+    vec_upto: int = 0
+    background: list = field(default_factory=list)  # tasks to cancel when the meeting ends

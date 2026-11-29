@@ -90,6 +90,7 @@ function parseHash() {
   if (parts[0] === "actions") return { page: "actions" };
   if (parts[0] === "mind") return { page: "mind" };
   if (parts[0] === "search") return { page: "search", q: params.get("q") || "" };
+  if (parts[0] === "kb") return { page: "kb", tab: params.get("tab"), source: +params.get("source") || null, meeting: +params.get("meeting") || null, area: params.get("area") || "" };
   return { page: "home" };
 }
 function useRoute() {
@@ -139,6 +140,8 @@ const I = {
   arrow: "M3 8h10M9 4l4 4-4 4",
   back: "M13 8H3M7 4L3 8l4 4",
   brain: "M8 8m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M8 6V2M8 10v4M6.3 7L3 5M9.7 9L13 11M6.3 9L3 11M9.7 7L13 5",
+  book: "M3 2.5h7.5a2 2 0 0 1 2 2v9H5a2 2 0 0 1-2-2zM3 11.5a2 2 0 0 1 2-2h7.5",
+  trash: "M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 6.5v4.5M9.2 6.5v4.5",
 };
 const Icon = ({ name, size = 16 }) => html`<svg width=${size} height=${size} viewBox="0 0 16 16" fill="none"
   stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=${I[name]} /></svg>`;
@@ -242,6 +245,7 @@ function Sidebar({ meetings, route, open, openCount, onPick }) {
       <a href="#/actions" class=${route.page === "actions" ? "on" : ""} onClick=${onPick}><${Icon} name="check" />Actions
         ${openCount != null && html`<span class="count">${openCount}</span>`}</a>
       <a href="#/mind" class=${route.page === "mind" ? "on" : ""} onClick=${onPick}><${Icon} name="brain" />Mind map</a>
+      <a href="#/kb" class=${route.page === "kb" ? "on" : ""} onClick=${onPick}><${Icon} name="book" />Knowledge</a>
     </nav>
     <div class="list">
       ${!meetings && [1, 2, 3, 4].map(() => html`<div style="padding:8px 10px"><div class="skeleton" style="width:80%"></div><div class="skeleton" style="width:50%;height:10px"></div></div>`)}
@@ -361,7 +365,7 @@ function Notes({ m, lines, bot, onJump, onChange }) {
       ${m.bananas_take.length > 0 && html`<div class="card"><h3><img src="/static/logo.svg" alt="" width="16" height="16" />Bananas' take</h3>
         <ul class="items">${m.bananas_take.map((t) => html`<li><span class="bullet"></span><div class="body-t">${t}</div></li>`)}</ul></div>`}
 
-      ${m.new_facts.length > 0 && html`<div class="card"><h3>New facts for the company brief</h3>
+      ${m.new_facts.length > 0 && html`<div class="card"><h3>Facts Bananas remembers from this call <a class="btn sm ghost" style="margin-left:auto" href=${`#/kb?meeting=${m.id}`}>Edit</a></h3>
         <ul class="items">${m.new_facts.map((t) => html`<li><span class="bullet" style="background:var(--good)"></span><div class="body-t">${t}</div></li>`)}</ul></div>`}
     `}
 
@@ -665,11 +669,12 @@ const LEVEL = {
   gap: { label: "Gap", color: "var(--bad)" },
 };
 const KIND = {
-  brief: { label: "From the company brief", color: "var(--info)" },
+  brief: { label: "From the company brief", color: "var(--text-2)" },
   decision: { label: "Decisions", color: "var(--accent)" },
   action: { label: "Open action items", color: "var(--good)" },
   question: { label: "Open questions", color: "var(--bad)" },
-  suggested: { label: "Suggested for the brief (not added yet)", color: "var(--text-3)" },
+  fact: { label: "Facts", color: "var(--info)" },
+  summary: { label: "Meeting summaries", color: "var(--text-3)" },
 };
 function ago(s) {
   const d = dt(s);
@@ -730,8 +735,9 @@ function MindMap({ data, sel, onSel }) {
   </svg>`;
 }
 
-function AreaPanel({ a, onBack }) {
-  const groups = ["decision", "action", "question", "suggested"].map((k) => [k, a.items.filter((i) => i.kind === k)]).filter(([, v]) => v.length);
+function AreaPanel({ a, onBack, onChanged }) {
+  const areas = useAreas();
+  const groups = ["decision", "fact", "action", "question", "summary"].map((k) => [k, a.items.filter((i) => i.kind === k)]).filter(([, v]) => v.length);
   return html`<div class="card mm-panel">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
       <button class="btn ghost icon sm" aria-label="All areas" title="All areas" onClick=${onBack}><${Icon} name="back" /></button>
@@ -741,29 +747,30 @@ function AreaPanel({ a, onBack }) {
     <div class="bar"><span style=${`width:${a.score}%;background:${LEVEL[a.level].color}`}></span></div>
     <p class="muted" style="margin:8px 0 0;font-size:12.5px">
       Brief: ${a.brief.filled} of ${a.brief.total} filled · ${a.meetings} meeting${a.meetings === 1 ? "" : "s"} · ${a.decisions} decision${a.decisions === 1 ? "" : "s"}
-      · last discussed ${ago(a.last_discussed)}${a.open_questions ? ` · ${a.open_questions} open question${a.open_questions === 1 ? "" : "s"}` : ""}</p>
+      · ${a.facts || 0} fact${a.facts === 1 ? "" : "s"} · last discussed ${ago(a.last_discussed)}${a.open_questions ? ` · ${a.open_questions} open question${a.open_questions === 1 ? "" : "s"}` : ""}</p>
     ${a.score < 75 && html`<div class="banner info" style="margin-top:12px;font-weight:500;font-size:13px"><span class="grow"><b>To improve:</b> ${a.hint}
-      ${a.brief.missing.length > 0 && html` Missing in the brief: ${a.brief.missing.join(", ")}.`}</span></div>`}
-    <h3 class="mm-h"><span class="kdot" style="background:var(--info)"></span>${KIND.brief.label}</h3>
+      ${a.brief.missing.length > 0 && html` Missing in the brief: ${a.brief.missing.join(", ")}.`} Or <a href="#/kb?tab=add">add a document</a>.</span></div>`}
+    <h3 class="mm-h"><span class="kdot" style=${`background:${KIND.brief.color}`}></span>${KIND.brief.label}</h3>
     ${a.brief.fields.length ? html`<ul class="items">${a.brief.fields.map((f) => html`<li><div class="body-t">${f.label && html`<b>${f.label}: </b>`}${f.value}</div></li>`)}</ul>`
       : html`<p class="muted" style="margin:0">Nothing in the brief for ${a.section} yet.</p>`}
     ${groups.map(([k, items]) => html`<h3 class="mm-h"><span class="kdot" style=${`background:${KIND[k].color}`}></span>${KIND[k].label}<span class="n">${items.length}</span></h3>
-      <ul class="items">${items.slice(0, 15).map((i) => html`<li><div class="body-t">${i.text}
-        <div class="sub">${i.who && html`<span>${i.who}</span><span class="dot"></span>`}<a href=${`#/m/${i.meeting_id}`}>${i.meeting || "Meeting"}, ${fmtDay(i.at)}</a></div></div></li>`)}</ul>`)}
+      <div class="rows mm-rows">${items.slice(0, 25).map((i) => html`<${KbItem} key=${i.id} item=${{ ...i, meeting_title: i.meeting, source_title: i.source }} areas=${areas} compact onChanged=${onChanged} />`)}</div>`)}
+    <p style="margin:14px 0 0"><a href=${`#/kb?area=${a.key}`}>See everything in ${a.name}</a>${a.excerpts ? html` <span class="muted">(${a.excerpts} excerpts)</span>` : ""}</p>
   </div>`;
 }
 
 function MindPage() {
   const [data, setData] = useState(null);
   const [sel, setSel] = useState(null);
-  usePoll(async (alive) => { const d = await api("/api/mindmap"); if (alive()) setData(d); }, 30000, []);
+  const [tick, setTick] = useState(0);
+  usePoll(async (alive) => { const d = await api("/api/mindmap"); if (alive()) setData(d); }, 30000, [tick]);
   useEffect(() => { document.title = "Mind map · Bananas"; }, []);
   if (!data) return html`<div class="scroll"><div class="page"><div class="skeleton" style="height:400px"></div></div></div>`;
   const area = data.areas.find((a) => a.key === sel);
   const sorted = [...data.areas].sort((x, y) => x.score - y.score);
   return html`<div class="scroll"><div class="page wide">
     <h1>What Bananas knows</h1>
-    <p class="lead">How well Bananas understands each part of the business, from your company brief and ${data.meetings_with_minutes} meeting${data.meetings_with_minutes === 1 ? "" : "s"} with notes.
+    <p class="lead">How well Bananas understands each part of the business, from your company brief, ${data.meetings_with_minutes} meeting${data.meetings_with_minutes === 1 ? "" : "s"} with notes, and the <a href="#/kb">knowledge base</a>.
       ${data.onboarding && ` Onboarding: ${data.onboarding}.`} Click an area to see what it knows.</p>
     ${!data.brief_found && html`<div class="banner" style="margin-bottom:14px"><span class="grow">No company brief found in the brain folder yet. Run the onboarding interview so Bananas learns the basics.</span></div>`}
     <div class="mm-wrap">
@@ -772,7 +779,7 @@ function MindPage() {
         <div class="legend">${Object.entries(KIND).map(([k, v]) => html`<span><span class="kdot" style=${`background:${v.color}`}></span>${v.label.replace(" (not added yet)", "")}</span>`)}</div>
       </div>
       <div class="mm-side">
-        ${area ? html`<${AreaPanel} a=${area} onBack=${() => setSel(null)} />` : html`<div class="card">
+        ${area ? html`<${AreaPanel} a=${area} onBack=${() => setSel(null)} onChanged=${() => setTick((t) => t + 1)} />` : html`<div class="card">
           <h3>Weakest areas first</h3>
           <div class="score-list">${sorted.map((a) => html`<button class="score-row" onClick=${() => setSel(a.key)}>
             <span class="grow" style="text-align:left">${a.name}</span>
@@ -781,6 +788,368 @@ function MindPage() {
           <p class="muted" style="margin:12px 0 0;font-size:12.5px">Scores combine how much of the brief is filled in (half), how many meetings and decisions touched the area, and how recently. Open questions lower it a little.</p>
         </div>`}
       </div>
+    </div>
+  </div></div>`;
+}
+
+// ====================================================================== knowledge base
+const KB_KIND = {
+  fact: "Fact", decision: "Decision", action: "Action item", question: "Open question",
+  summary: "Meeting summary", chunk: "Excerpt",
+};
+const ORIGIN = { meeting: "From meetings", document: "From documents", you: "Added by you" };
+
+function useAreas() {
+  const [areas, setAreas] = useState({});
+  useEffect(() => { api("/api/kb/status").then((s) => setAreas(s.areas || {})).catch(() => {}); }, []);
+  return areas;
+}
+
+function AreaSelect({ value, onChange, areas, label = "Area", allowAll = false }) {
+  return html`<select class="sel" aria-label=${label} value=${value} onChange=${(e) => onChange(e.target.value)}>
+    ${allowAll ? html`<option value="">All areas</option><option value="none">No area</option>` : html`<option value="">No area</option>`}
+    ${Object.entries(areas).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select>`;
+}
+
+function SourceLine({ i }) {
+  const parts = [];
+  if (i.meeting_id) parts.push(html`<a href=${`#/m/${i.meeting_id}`}>${i.meeting_title || i.meeting || "Meeting"}${i.at ? `, ${fmtDay(i.at)}` : ""}</a>`);
+  else if (i.source_id) parts.push(i.source_url
+    ? html`<a href=${i.source_url} target="_blank" rel="noopener noreferrer">${i.source_title || i.source || "Document"}</a>`
+    : html`<a href=${`#/kb?tab=docs`}>${i.source_title || i.source || "Document"}</a>`);
+  else parts.push(html`<span>Added by you${i.at ? `, ${fmtDay(i.at)}` : ""}</span>`);
+  if (i.who) parts.push(html`<span>${i.who}</span>`);
+  return html`<span class="kb-src">${parts.map((p, n) => html`${n ? html`<span class="dot"></span>` : ""}${p}`)}</span>`;
+}
+
+// One knowledge item with edit and delete. onChanged(item) after an edit, onChanged(null) after a delete.
+function KbItem({ item, areas, onChanged, selected, onSelect, compact }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(item.text);
+  const [area, setArea] = useState(item.area || "");
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setText(item.text); setArea(item.area || ""); }, [item.id, item.text, item.area]);
+  const save = async () => {
+    setBusy(true);
+    try { const r = await api(`/api/kb/${item.id}`, { method: "POST", body: { text, area } }); setEditing(false); onChanged(r); showToast("Saved"); }
+    catch (e) { showToast(e.message); }
+    setBusy(false);
+  };
+  const del = async () => {
+    if (!confirm) { setConfirm(true); setTimeout(() => setConfirm(false), 4000); return; }
+    setBusy(true);
+    try { await api("/api/kb/delete", { method: "POST", body: { ids: [item.id] } }); onChanged(null); showToast("Deleted. Bananas won't use it again."); }
+    catch (e) { showToast(e.message); setBusy(false); }
+  };
+  const kind = item.kind === "chunk" && item.origin === "document" ? "Document excerpt" : item.kind === "chunk" ? "Transcript excerpt" : KB_KIND[item.kind] || item.kind;
+  return html`<div class=${`rowi kb-row ${selected ? "sel-on" : ""}`}>
+    ${onSelect && html`<input type="checkbox" class="check" checked=${selected} onChange=${onSelect} aria-label="Select" />`}
+    <div class="grow">
+      ${editing ? html`<div class="kb-edit">
+          <textarea class="ta" rows=${Math.min(10, Math.max(2, Math.ceil(text.length / 90)))} value=${text} onInput=${(e) => setText(e.target.value)} aria-label="Text"></textarea>
+          <div class="kb-tools"><${AreaSelect} value=${area} onChange=${setArea} areas=${areas} />
+            <span class="grow"></span>
+            <button class="btn sm ghost" onClick=${() => { setEditing(false); setText(item.text); setArea(item.area || ""); }}>Cancel</button>
+            <button class="btn sm primary" disabled=${busy || !text.trim()} onClick=${save}>Save</button></div>
+        </div>`
+      : html`<div class=${`kb-text ${item.kind === "chunk" ? "chunk" : ""}`}>${item.text}${item.kind === "action" && item.status === "done" ? html` <span class="chip good">done</span>` : ""}</div>`}
+      ${!editing && html`<div class="sub kb-meta">
+        <span class=${`chip kind-${item.kind}`}>${kind}</span>
+        ${!compact && item.area && areas[item.area] && html`<span class="chip tag">${areas[item.area]}</span>`}
+        <${SourceLine} i=${item} />
+      </div>`}
+    </div>
+    ${!editing && html`<div class="kb-actions">
+      <button class="btn sm ghost icon" title="Edit" aria-label="Edit" onClick=${() => setEditing(true)}><${Icon} name="pen" size=${14} /></button>
+      <button class=${`btn sm ${confirm ? "danger" : "ghost icon"}`} title="Delete" aria-label="Delete" disabled=${busy} onClick=${del}>
+        ${confirm ? "Delete?" : html`<${Icon} name="trash" size=${14} />`}</button>
+    </div>`}
+  </div>`;
+}
+
+function KbItemsTab({ areas, initial }) {
+  const [q, setQ] = useState("");
+  const [kind, setKind] = useState(initial.kind || store.get("bananas-kb-kind", "knowledge"));
+  const [area, setArea] = useState(initial.area || "");
+  const [origin, setOrigin] = useState("");
+  const [data, setData] = useState(null);
+  const [sel, setSel] = useState(new Set());
+  const [confirm, setConfirm] = useState(false);
+  const [tick, setTick] = useState(0);
+  useEffect(() => { store.set("bananas-kb-kind", kind); }, [kind]);
+  useEffect(() => {
+    let alive = true;
+    const t = setTimeout(async () => {
+      const p = new URLSearchParams({ q, kind: kind === "all" ? "" : kind, area, origin, limit: "300" });
+      if (initial.source) p.set("source", initial.source);
+      if (initial.meeting) p.set("meeting", initial.meeting);
+      try { const d = await api(`/api/kb?${p}`); if (alive) { setData(d); setSel(new Set()); } } catch (e) { showToast(e.message); }
+    }, 160);
+    return () => { alive = false; clearTimeout(t); };
+  }, [q, kind, area, origin, tick, initial.source, initial.meeting]);
+  const items = data?.items || [];
+  const changed = (i) => (u) => setData((d) => ({ ...d, total: u ? d.total : d.total - 1,
+    items: u ? d.items.map((x) => (x.id === i.id ? { ...x, ...u } : x)) : d.items.filter((x) => x.id !== i.id) }));
+  const toggle = (id) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const bulk = async () => {
+    if (!confirm) { setConfirm(true); setTimeout(() => setConfirm(false), 4000); return; }
+    try { const r = await api("/api/kb/delete", { method: "POST", body: { ids: [...sel] } }); showToast(`Deleted ${r.deleted}`); setTick((t) => t + 1); }
+    catch (e) { showToast(e.message); }
+    setConfirm(false);
+  };
+  return html`<div>
+    ${(initial.source || initial.meeting) && html`<div class="banner info" style="margin-bottom:12px"><span class="grow">
+      Showing only items from ${initial.source ? "one document" : html`<a href=${`#/m/${initial.meeting}`}>one meeting</a>`}.</span>
+      <a class="btn sm" href="#/kb">Show everything</a></div>`}
+    <div class="filters">
+      <label class="find kb-find"><span class="sr">Search knowledge</span><${Icon} name="search" size=${14} />
+        <input type="text" placeholder="Search what Bananas knows" value=${q} onInput=${(e) => setQ(e.target.value)} /></label>
+      <select class="sel" aria-label="Type" value=${kind} onChange=${(e) => setKind(e.target.value)}>
+        <option value="knowledge">Facts, decisions, actions, questions</option>
+        <option value="all">Everything, with excerpts</option>
+        ${Object.entries(KB_KIND).map(([k, v]) => html`<option value=${k}>${k === "chunk" ? "Excerpts only" : `${v}s`}</option>`)}
+      </select>
+      <${AreaSelect} value=${area} onChange=${setArea} areas=${areas} allowAll />
+      <select class="sel" aria-label="Source" value=${origin} onChange=${(e) => setOrigin(e.target.value)}>
+        <option value="">All sources</option>${Object.entries(ORIGIN).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select>
+    </div>
+    <div class="kb-bar">
+      <span class="muted">${data ? `${data.total} item${data.total === 1 ? "" : "s"}${data.total > items.length ? `, showing ${items.length}` : ""}` : "Loading…"}</span>
+      <span class="grow"></span>
+      ${items.length > 0 && html`<button class="btn sm ghost" onClick=${() => setSel(sel.size === items.length ? new Set() : new Set(items.map((i) => i.id)))}>
+        ${sel.size === items.length ? "Select none" : "Select all shown"}</button>`}
+      ${sel.size > 0 && html`<button class=${`btn sm ${confirm ? "danger" : ""}`} onClick=${bulk}><${Icon} name="trash" size=${14} />
+        ${confirm ? `Click again to delete ${sel.size}` : `Delete ${sel.size} selected`}</button>`}
+    </div>
+    ${data && !items.length && html`<div class="empty"><h2>Nothing here</h2><p>${q ? "No item has all of those words." : "Add documents, links or facts, or hold a meeting: what Bananas learns shows up here."}</p></div>`}
+    ${items.length > 0 && html`<div class="rows">${items.map((i) => html`<${KbItem} key=${i.id} item=${i} areas=${areas} onChanged=${changed(i)}
+      selected=${sel.has(i.id)} onSelect=${() => toggle(i.id)} />`)}</div>`}
+  </div>`;
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",", 2)[1] || "");
+    r.onerror = () => reject(new Error("Couldn't read the file"));
+    r.readAsDataURL(file);
+  });
+}
+
+function KbAddTab({ areas, onAdded }) {
+  const [mode, setMode] = useState("file");
+  const [busy, setBusy] = useState(false);
+  const [url, setUrl] = useState("");
+  const [title, setTitle] = useState("");
+  const [text, setText] = useState("");
+  const [fact, setFact] = useState("");
+  const [area, setArea] = useState("");
+  const fileRef = useRef();
+  const send = async (body, msg) => {
+    setBusy(true);
+    try { await api("/api/kb/sources", { method: "POST", body }); showToast(msg); onAdded("docs"); }
+    catch (e) { showToast(e.message); }
+    setBusy(false);
+  };
+  const upload = async () => {
+    const f = fileRef.current?.files?.[0];
+    if (!f) return showToast("Choose a file first");
+    if (f.size > 15 * 1024 * 1024) return showToast("That file is over 15 MB");
+    await send({ kind: "file", filename: f.name, data_b64: await fileToBase64(f) }, "Reading the file. Review its facts in Documents.");
+  };
+  const addFact = async () => {
+    setBusy(true);
+    try { await api("/api/kb", { method: "POST", body: { text: fact, area } }); setFact(""); showToast("Added. Bananas knows this now."); }
+    catch (e) { showToast(e.message); }
+    setBusy(false);
+  };
+  return html`<div class="card kb-add">
+    <div class="seg" role="group" aria-label="What to add">${[["file", "File"], ["link", "Link"], ["text", "Text"], ["fact", "One fact"]].map(([k, v]) =>
+      html`<button class=${mode === k ? "on" : ""} aria-pressed=${mode === k} onClick=${() => setMode(k)}>${v}</button>`)}</div>
+    ${mode === "file" && html`<div class="kb-form">
+      <p class="muted">PDF, Word (.docx), .txt or .md, up to 15 MB. It's read on this PC, personal details are removed by Bananas' own redaction, then Claude picks out the key facts for you to review.</p>
+      <input ref=${fileRef} type="file" accept=".pdf,.docx,.txt,.md,.markdown,.csv" />
+      <div><button class="btn primary" disabled=${busy} onClick=${upload}>Add file</button></div></div>`}
+    ${mode === "link" && html`<div class="kb-form">
+      <p class="muted">A public web page or online PDF. Links to this PC or your local network are refused.</p>
+      <input class="inp" type="url" placeholder="https://…" value=${url} onInput=${(e) => setUrl(e.target.value)} />
+      <div><button class="btn primary" disabled=${busy || !url.trim()} onClick=${() => send({ kind: "link", url: url.trim() }, "Reading the page. Review its facts in Documents.").then(() => setUrl(""))}>Add link</button></div></div>`}
+    ${mode === "text" && html`<div class="kb-form">
+      <p class="muted">Notes, an email, a proposal: anything longer. Bananas picks out the facts for you to review.</p>
+      <input class="inp" type="text" placeholder="Title (optional)" value=${title} onInput=${(e) => setTitle(e.target.value)} />
+      <textarea class="ta" rows="8" placeholder="Paste text here" value=${text} onInput=${(e) => setText(e.target.value)}></textarea>
+      <div><button class="btn primary" disabled=${busy || text.trim().length < 20} onClick=${() => send({ kind: "text", title, text }, "Reading the text. Review its facts in Documents.").then(() => { setText(""); setTitle(""); })}>Add text</button></div></div>`}
+    ${mode === "fact" && html`<div class="kb-form">
+      <p class="muted">One thing Bananas should know, in a sentence. It's saved as you write it, no Claude involved.</p>
+      <textarea class="ta" rows="3" placeholder="e.g. Our retainer is ₹45,000 a month for 12 reels" value=${fact} onInput=${(e) => setFact(e.target.value)}></textarea>
+      <div class="kb-tools"><${AreaSelect} value=${area} onChange=${setArea} areas=${areas} /><span class="grow"></span>
+        <button class="btn primary" disabled=${busy || !fact.trim()} onClick=${addFact}>Add fact</button></div></div>`}
+  </div>`;
+}
+
+function SourceCard({ s, areas, onChange }) {
+  const [facts, setFacts] = useState(s.proposed.map((f) => ({ ...f, keep: true })));
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  useEffect(() => { setFacts(s.proposed.map((f) => ({ ...f, keep: true }))); }, [s.proposed.length, s.status]);
+  const set = (n, patch) => setFacts((fs) => fs.map((f, i) => (i === n ? { ...f, ...patch } : f)));
+  const call = async (path, body, msg) => {
+    setBusy(true);
+    try { const r = await api(path, { method: "POST", body }); if (msg) showToast(msg(r)); onChange(); }
+    catch (e) { showToast(e.message); }
+    setBusy(false);
+  };
+  const del = () => {
+    if (!confirm) { setConfirm(true); setTimeout(() => setConfirm(false), 4000); return; }
+    call(`/api/kb/sources/${s.id}/delete`, {}, (r) => `Deleted the document and ${r.deleted} item${r.deleted === 1 ? "" : "s"} from it`);
+  };
+  const kept = facts.filter((f) => f.keep && f.fact.trim());
+  const more = s.chars > s.extracted_chars && s.extracted_chars > 0;
+  return html`<div class="card kb-source">
+    <div class="kb-src-head">
+      <${Icon} name="file" />
+      <div class="grow"><div class="t">${s.url ? html`<a href=${s.url} target="_blank" rel="noopener noreferrer">${s.title}</a>` : s.title}</div>
+        <div class="sub">${s.kind === "link" ? "Link" : s.kind === "file" ? "File" : "Pasted text"} · added ${fmtDay(s.added_at)}
+          ${s.chars ? ` · ${Math.round(s.chars / 1000)}k characters` : ""}${s.status === "done" ? ` · ${s.facts} facts, ${s.chunks} excerpts` : ""}</div></div>
+      ${s.status === "reading" && html`<span class="chip warn pulse">Reading…</span>`}
+      ${s.status === "review" && html`<span class="chip">Review</span>`}
+      ${s.status === "failed" && html`<span class="chip bad">Failed</span>`}
+      ${s.status === "done" && html`<a class="btn sm" href=${`#/kb?source=${s.id}`}>View items</a>`}
+      <button class=${`btn sm ${confirm ? "danger" : "ghost"}`} disabled=${busy} onClick=${del}>${confirm ? "Delete document?" : "Delete"}</button>
+    </div>
+    ${s.status === "failed" && html`<p class="kb-err">${s.error}</p>`}
+    ${s.status === "review" && html`<div>
+      <p class="muted" style="margin:10px 0">Untick anything you don't want Bananas to remember, or edit the wording. The whole document also becomes searchable.</p>
+      ${facts.length === 0 && html`<p class="muted">Claude found no key facts in it. You can still save it as searchable text.</p>`}
+      <div class="kb-proposed">${facts.map((f, n) => html`<div class=${`kb-prop ${f.keep ? "" : "off"}`}>
+        <input type="checkbox" class="check" checked=${f.keep} onChange=${() => set(n, { keep: !f.keep })} aria-label="Keep this fact" />
+        <textarea class="ta" rows=${Math.max(1, Math.ceil(f.fact.length / 95))} value=${f.fact} onInput=${(e) => set(n, { fact: e.target.value })} aria-label="Fact"></textarea>
+        <${AreaSelect} value=${f.area || ""} onChange=${(v) => set(n, { area: v })} areas=${areas} />
+      </div>`)}</div>
+      <div class="kb-tools" style="margin-top:12px">
+        ${more && html`<span class="muted">Facts were read from the first ${Math.round(s.extracted_chars / 1000)}k of ${Math.round(s.chars / 1000)}k characters.</span>`}
+        ${more && html`<button class="btn sm" disabled=${busy} title="Uses more of your Claude plan" onClick=${() => call(`/api/kb/sources/${s.id}/more`, {}, () => "Reading the next part…")}>Read the next part</button>`}
+        <span class="grow"></span>
+        <button class="btn primary" disabled=${busy} onClick=${() => call(`/api/kb/sources/${s.id}/accept`, { facts: kept }, (r) => `Saved ${r.added} fact${r.added === 1 ? "" : "s"}`)}>
+          Save ${kept.length} fact${kept.length === 1 ? "" : "s"}</button>
+      </div></div>`}
+  </div>`;
+}
+
+function KbDocsTab({ areas }) {
+  const [rows, setRows] = useState(null);
+  const [tick, setTick] = useState(0);
+  const busy = rows?.some((s) => s.status === "reading");
+  usePoll(async (alive) => { const r = await api("/api/kb/sources"); if (alive()) setRows(r); }, busy ? 3000 : 0, [tick, busy]);
+  if (!rows) return html`<div class="skeleton" style="height:80px"></div>`;
+  if (!rows.length) return html`<div class="empty"><h2>No documents yet</h2><p>Use <a href="#/kb?tab=add">Add knowledge</a> to give Bananas files, links or notes.</p></div>`;
+  return html`<div class="kb-sources">${rows.map((s) => html`<${SourceCard} key=${s.id} s=${s} areas=${areas} onChange=${() => setTick((t) => t + 1)} />`)}</div>`;
+}
+
+function KbForgetTab({ areas }) {
+  const [terms, setTerms] = useState(null);
+  const [term, setTerm] = useState("");
+  const [found, setFound] = useState(null);   // {term, matches}
+  const [tick, setTick] = useState(0);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api("/api/kb/forget").then(setTerms).catch((e) => showToast(e.message)); }, [tick]);
+  const add = async () => {
+    setBusy(true);
+    try { const r = await api("/api/kb/forget", { method: "POST", body: { term } }); setFound(r); setTerm(""); setTick((t) => t + 1); }
+    catch (e) { showToast(e.message); }
+    setBusy(false);
+  };
+  const check = async (t) => {
+    try { const r = await api(`/api/kb/forget?term=${encodeURIComponent(t)}`); setFound({ term: t, matches: r.matches }); }
+    catch (e) { showToast(e.message); }
+  };
+  const remove = async (id) => {
+    try { await api(`/api/kb/forget/${id}/delete`, { method: "POST" }); setTick((t) => t + 1); } catch (e) { showToast(e.message); }
+  };
+  const purge = async () => {
+    setBusy(true);
+    try {
+      const r = await api("/api/kb/delete", { method: "POST", body: { ids: found.matches.map((m) => m.id) } });
+      showToast(`Deleted ${r.deleted} item${r.deleted === 1 ? "" : "s"} mentioning “${found.term}”`); setFound({ ...found, matches: [] });
+    } catch (e) { showToast(e.message); }
+    setBusy(false);
+  };
+  return html`<div>
+    <div class="card">
+      <p style="margin-top:0">Words or phrases Bananas should never remember, like jargon or a client you've dropped. They're kept out of new meeting notes and documents. Bananas still hears them live in a call, but never stores them.</p>
+      <div class="kb-tools"><input class="inp grow" type="text" placeholder="Word or phrase" value=${term} onInput=${(e) => setTerm(e.target.value)}
+        onKeyDown=${(e) => e.key === "Enter" && term.trim() && add()} />
+        <button class="btn primary" disabled=${busy || !term.trim()} onClick=${add}>Add to Forget list</button></div>
+    </div>
+    ${found && html`<div class=${`banner ${found.matches.length ? "" : "info"}`} style="margin:14px 0">
+      <span class="grow">${found.matches.length
+        ? html`<b>${found.matches.length}</b> item${found.matches.length === 1 ? "" : "s"} already mention “${found.term}”.`
+        : html`Nothing in the knowledge base mentions “${found.term}”.`}</span>
+      ${found.matches.length > 0 && html`<button class="btn sm danger" disabled=${busy} onClick=${purge}>Delete them all</button>`}
+      <button class="btn sm ghost" onClick=${() => setFound(null)}>Close</button></div>`}
+    ${found?.matches.length > 0 && html`<div class="rows" style="margin-bottom:16px">${found.matches.slice(0, 50).map((m) =>
+      html`<div class="rowi"><div class="grow"><div class="kb-text chunk">${highlight(m.text, [found.term])}</div>
+        <div class="sub"><span class=${`chip kind-${m.kind}`}>${KB_KIND[m.kind]}</span></div></div></div>`)}</div>`}
+    <h3 class="mm-h">On the Forget list <span class="n">${terms?.length ?? ""}</span></h3>
+    ${terms && !terms.length && html`<p class="muted">Nothing yet.</p>`}
+    ${terms?.length > 0 && html`<div class="rows">${terms.map((t) => html`<div class="rowi">
+      <div class="grow"><b>${t.term}</b><div class="sub">added ${fmtDay(t.added_at)}</div></div>
+      <button class="btn sm ghost" onClick=${() => check(t.term)}>Find mentions</button>
+      <button class="btn sm ghost" onClick=${() => remove(t.id)}>Remove</button></div>`)}</div>`}
+  </div>`;
+}
+
+function KbTestTab({ areas }) {
+  const [q, setQ] = useState("");
+  const [res, setRes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try { setRes(await api(`/api/kb/ask?q=${encodeURIComponent(q)}`)); } catch (e) { showToast(e.message); }
+    setBusy(false);
+  };
+  return html`<div>
+    <div class="card">
+      <p style="margin-top:0">Type a question the way you'd ask Bananas in a call. You'll see exactly which items it would hand Claude to answer it. It's the easiest way to check that something you deleted is really gone.</p>
+      <div class="kb-tools"><input class="inp grow" type="text" placeholder="e.g. What did we decide about pricing?" value=${q}
+        onInput=${(e) => setQ(e.target.value)} onKeyDown=${(e) => e.key === "Enter" && q.trim() && run()} />
+        <button class="btn primary" disabled=${busy || !q.trim()} onClick=${run}>Search</button></div>
+    </div>
+    ${res && html`<p class="muted" style="margin:14px 0 8px">${res.items.length} item${res.items.length === 1 ? "" : "s"} would go to Claude
+      ${res.vector ? "(by meaning and keywords)" : "(keywords only: start Ollama for search by meaning)"}. Personal details are removed before they're sent.</p>`}
+    ${res?.items.length > 0 && html`<div class="rows">${res.items.map((i) => html`<${KbItem} key=${i.id} item=${i} areas=${areas}
+      onChanged=${(u) => setRes((r) => ({ ...r, items: u ? r.items.map((x) => (x.id === i.id ? { ...x, ...u } : x)) : r.items.filter((x) => x.id !== i.id) }))} />`)}</div>`}
+  </div>`;
+}
+
+function KnowledgePage({ route }) {
+  const areas = useAreas();
+  const [status, setStatus] = useState(null);
+  const tab = route.tab || (route.source || route.meeting ? "items" : store.get("bananas-kb-tab", "items"));
+  useEffect(() => { store.set("bananas-kb-tab", tab); }, [tab]);
+  usePoll(async (alive) => { const s = await api("/api/kb/status"); if (alive()) setStatus(s); }, 10000, []);
+  useEffect(() => { document.title = "Knowledge · Bananas"; }, []);
+  const tabs = [["items", "Everything"], ["add", "Add knowledge"], ["docs", "Documents"], ["forget", "Forget list"], ["test", "Test a question"]];
+  const setTab = (t) => go(`#/kb?tab=${t}`);
+  const o = status?.ollama;
+  return html`<div class="scroll"><div class="page kb-page">
+    <h1>Knowledge</h1>
+    <p class="lead">Everything Bananas remembers, from meetings, documents and you. Edit or delete anything: a deleted item is gone for good, and re-reading a meeting won't bring it back.</p>
+    ${status && html`<div class="kb-status">
+      <span class="chip tag">${status.total} items</span>
+      ${o?.ok === false ? html`<span class="chip warn" title=${o.detail}>Search by meaning paused: ${o.detail}</span>`
+        : status.pending > 0 ? html`<span class="chip warn">Indexing ${status.pending}…</span>`
+        : status.vector_search ? html`<span class="chip good">Search by meaning on</span>` : html`<span class="chip warn">Keyword search only</span>`}
+      ${status.forget_terms > 0 && html`<span class="chip tag">${status.forget_terms} on the Forget list</span>`}
+    </div>`}
+    <div class="tabs kb-tabs" role="tablist">${tabs.map(([k, v]) => html`<button role="tab" aria-selected=${tab === k} class=${tab === k ? "on" : ""} onClick=${() => setTab(k)}>${v}</button>`)}</div>
+    <div class="kb-body">
+      ${tab === "items" && html`<${KbItemsTab} areas=${areas} initial=${{ source: route.source, meeting: route.meeting, area: route.area }} />`}
+      ${tab === "add" && html`<${KbAddTab} areas=${areas} onAdded=${setTab} />`}
+      ${tab === "docs" && html`<${KbDocsTab} areas=${areas} />`}
+      ${tab === "forget" && html`<${KbForgetTab} areas=${areas} />`}
+      ${tab === "test" && html`<${KbTestTab} areas=${areas} />`}
     </div>
   </div></div>`;
 }
@@ -836,6 +1205,7 @@ function App() {
   let main;
   if (route.page === "actions") main = html`<${ActionsPage} onCount=${refresh} />`;
   else if (route.page === "mind") main = html`<${MindPage} />`;
+  else if (route.page === "kb") main = html`<${KnowledgePage} key=${`${route.source}-${route.meeting}`} route=${route} />`;
   else if (route.page === "search") main = html`<${SearchPage} q=${route.q} />`;
   else if (route.page === "meeting") main = html`<${MeetingView} key=${route.id} id=${route.id} line=${route.line} status=${status} onMeetingChanged=${refresh} />`;
   else if (meetings && !meetings.length) main = html`<${Welcome} />`;

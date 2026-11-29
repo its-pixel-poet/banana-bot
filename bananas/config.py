@@ -35,6 +35,8 @@ class Settings:
     live_effort: str
     minutes_model: str
     minutes_effort: str
+    view_model: str
+    view_effort: str
     device: str
     gpu_model: str
     cpu_model: str
@@ -46,6 +48,11 @@ class Settings:
     data_dir: Path
     mcp_port: int
     models_dir: Path = field(default_factory=lambda: APP_DIR / "models")
+    ollama_url: str = "http://127.0.0.1:11434"
+    embed_model: str = "qwen3-embedding:0.6b"
+    knowledge_top_k: int = 8
+    doc_extract_chars: int = 40000
+    long_meeting_minutes: int = 45
 
 
 def _path(value: str, base: Path) -> Path:
@@ -61,7 +68,7 @@ def load_settings(app_dir: Path = APP_DIR) -> Settings:
     cfg = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
     d, a, c = cfg.get("discord", {}), cfg.get("agent", {}), cfg.get("claude", {})
     t, r, v = cfg.get("transcription", {}), cfg.get("redaction", {}), cfg.get("voice", {})
-    s, m = cfg.get("storage", {}), cfg.get("mcp", {})
+    s, m, k = cfg.get("storage", {}), cfg.get("mcp", {}), cfg.get("knowledge", {})
     return Settings(
         app_dir=app_dir,
         discord_token=os.environ.get("DISCORD_TOKEN", ""),
@@ -73,8 +80,10 @@ def load_settings(app_dir: Path = APP_DIR) -> Settings:
         claude_command=c.get("command", ""),
         live_model=c.get("live_model", "sonnet"),
         live_effort=c.get("live_effort", "low"),
-        minutes_model=c.get("minutes_model", "sonnet"),
+        minutes_model=c.get("minutes_model", "opus"),
         minutes_effort=c.get("minutes_effort", "medium"),
+        view_model=c.get("view_model", "opus"),
+        view_effort=c.get("view_effort", "medium"),
         device=t.get("device", "auto"),
         gpu_model=t.get("gpu_model", "large-v3-turbo"),
         cpu_model=t.get("cpu_model", "small"),
@@ -85,6 +94,11 @@ def load_settings(app_dir: Path = APP_DIR) -> Settings:
         length_scale=float(v.get("length_scale", 0.95)),
         data_dir=_path(s.get("data_dir", "data"), app_dir),
         mcp_port=int(m.get("port", 8765)),
+        ollama_url=k.get("ollama_url", "http://127.0.0.1:11434"),
+        embed_model=k.get("embed_model", "qwen3-embedding:0.6b"),
+        knowledge_top_k=int(k.get("top_k", 8)),
+        doc_extract_chars=int(k.get("doc_extract_chars", 40000)),
+        long_meeting_minutes=int(k.get("long_meeting_minutes", 45)),
     )
 
 

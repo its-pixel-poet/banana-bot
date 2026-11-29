@@ -18,13 +18,17 @@ each `@path` line pulls that file in whenever Claude Code starts here.
 - `context/company-brief.md` — the single source of truth about the business
 - `context/notes/` — longer background notes the brief links to
 
-## The team's memory lives in the Bananas database, not in files
-Transcripts, minutes, decisions, action items and open questions are kept in a database on
-this PC by the Bananas app. Reach them through the `bananas` MCP tools:
+## The team's memory lives in the Bananas knowledge base, not in files
+Facts, decisions, action items, open questions, meeting summaries and documents the team added
+are kept in a knowledge base on this PC by the Bananas app. The team can view, edit and delete
+anything in it from the dashboard, so it is your only memory: never rely on old transcripts.
+The most relevant knowledge is usually already in the message under "What you know". If you need
+more, use the `bananas` MCP tools:
+- `search_knowledge` — search everything you know (facts, decisions, documents, past meetings)
 - `get_memory` — recent decisions, open questions and open action items
-- `search_meetings` — keyword search over past meetings
 - `list_action_items` — action items by status
 - `get_transcript` — what has been said in the current meeting
+If something isn't in the knowledge base, you don't know it: say so rather than guessing.
 Never write meeting notes, transcripts or decisions into files in this folder.
 
 ## Skills

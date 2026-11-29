@@ -62,14 +62,15 @@ def _bind(port: int) -> socket.socket | None:
 
 
 class DashboardServer:
-    def __init__(self, store: Store, port: int, app: Any = None, brain_dir: Path | None = None) -> None:
+    def __init__(self, store: Store, port: int, app: Any = None, brain_dir: Path | None = None,
+                 knowledge: Any = None) -> None:
         import uvicorn
 
         from .server import build_app
 
         self.port = port
         self.url = f"http://127.0.0.1:{port}/"
-        asgi = build_app(store, port, app, brain_dir)
+        asgi = build_app(store, port, app, brain_dir, knowledge)
         self.uvicorn = uvicorn.Server(uvicorn.Config(asgi, host="127.0.0.1", port=port, log_level="warning",
                                                      access_log=False, lifespan="off"))
         self.task: asyncio.Task | None = None
@@ -98,13 +99,13 @@ class DashboardServer:
 
 
 async def start_dashboard(settings: Settings, store: Store, app: Any = None,
-                          open_browser: bool | None = None) -> DashboardServer | None:
+                          open_browser: bool | None = None, knowledge: Any = None) -> DashboardServer | None:
     """Starts the dashboard in the running event loop. Returns None if it is turned off or can't start."""
     cfg = load_config(settings)
     if not cfg.enabled:
         return None
     try:
-        server = DashboardServer(store, cfg.port, app, settings.brain_dir)
+        server = DashboardServer(store, cfg.port, app, settings.brain_dir, knowledge)
         ok = await server.start()
     except Exception:
         log.exception("The dashboard failed to start")
@@ -122,9 +123,17 @@ async def start_dashboard(settings: Settings, store: Store, app: Any = None,
 
 async def run_standalone(settings: Settings) -> None:
     """Only the dashboard, for browsing past meetings without starting the Discord bot."""
+    from ..knowledge import Knowledge, redactor_factory
     from ..store import Store
 
-    server = await start_dashboard(settings, Store(settings.data_dir))
+    store = Store(settings.data_dir)
+    knowledge = Knowledge(settings, store, redactor_factory(settings))
+    try:
+        await asyncio.to_thread(knowledge.kb.ingest_pending_meetings)
+    except Exception:
+        log.exception("Adding past meetings to the knowledge base failed")
+    knowledge.start()
+    server = await start_dashboard(settings, store, knowledge=knowledge)
     if not server:
         return
     print("Press Ctrl+C (or close this window) to stop the dashboard.", flush=True)

@@ -15,12 +15,14 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from ..areas import area_names
 from ..redact import PLACEHOLDER_RE
 from . import STATIC_DIR
 from .export import meeting_markdown, slug_filename
 from .mindmap import build_mindmap
 
 if TYPE_CHECKING:
+    from ..knowledge import Knowledge
     from ..store import Store
 
 log = logging.getLogger(__name__)
@@ -106,6 +108,9 @@ class Data:
     def q(self, sql: str, args: tuple = ()) -> list[dict]:
         return [dict(r) for r in self.store._query(sql, args)]
 
+    def _has_kb(self) -> bool:
+        return bool(self.q("SELECT 1 FROM sqlite_master WHERE name = 'kb_items'"))
+
     def restorer(self, meeting_id: int):
         mapping = self.store.mapping(meeting_id)
 
@@ -153,7 +158,8 @@ class Data:
             "line_count": self.q("SELECT COUNT(*) AS n FROM utterances WHERE meeting_id = ?", (meeting_id,))[0]["n"],
             "tldr": r(minutes.get("tldr", "")),
             "bananas_take": [r(t) for t in minutes.get("bananas_take", [])],
-            "new_facts": [r(f) for f in minutes.get("new_facts_for_brief", [])],
+            "new_facts": [f["text"] for f in self.q("SELECT text FROM kb_items WHERE meeting_id = ? AND kind = 'fact'"
+                                                    " ORDER BY id", (meeting_id,))] if self._has_kb() else [],
             "decisions": [{"id": d["id"], "decision": r(d["decision"]), "who": d["who"] or "", "quote": r(d["quote"])}
                           for d in self.q("SELECT * FROM decisions WHERE meeting_id = ? ORDER BY id", (meeting_id,))],
             "action_items": [{"id": a["id"], "owner": a["owner"] or "", "task": r(a["task"]), "due": a["due"] or "",
@@ -226,8 +232,11 @@ class Data:
 
 
 # ====================================================================== app
-def build_app(store: Store, port: int, bot: Any = None, brain_dir: Path | None = None) -> Any:
+def build_app(store: Store, port: int, bot: Any = None, brain_dir: Path | None = None,
+              knowledge: "Knowledge | None" = None) -> Any:
     data = Data(store)
+    knowledge = knowledge or getattr(bot, "knowledge", None)
+    kb = knowledge.kb if knowledge else None
 
     def live_meeting() -> Any:
         m = getattr(bot, "meeting", None) if bot else None
@@ -239,10 +248,10 @@ def build_app(store: Store, port: int, bot: Any = None, brain_dir: Path | None =
     def meeting_id(request: Request) -> int:
         return int(request.path_params["meeting_id"])
 
-    async def body(request: Request) -> dict:
+    async def body(request: Request, limit: int = 10_000) -> dict:
         try:
             raw = await request.body()
-            if len(raw) > 10_000:
+            if len(raw) > limit:
                 return {}
             value = json.loads(raw or b"{}")
             return value if isinstance(value, dict) else {}
@@ -287,7 +296,7 @@ def build_app(store: Store, port: int, bot: Any = None, brain_dir: Path | None =
         return JSONResponse(data.search(request.query_params.get("q", "")[:200]))
 
     def mindmap(request: Request) -> JSONResponse:
-        return JSONResponse(build_mindmap(store, brain_dir))
+        return JSONResponse(build_mindmap(store, brain_dir, kb))
 
     def actions(request: Request) -> JSONResponse:
         return JSONResponse(data.action_items(request.query_params.get("status", "open")))
@@ -339,6 +348,173 @@ def build_app(store: Store, port: int, bot: Any = None, brain_dir: Path | None =
         bot._schedule_minutes(mid, delay=0)
         return JSONResponse({"ok": True})
 
+    # ------------------------------------------------------------------ knowledge base
+    def need_kb() -> JSONResponse | None:
+        return None if kb else bad("The knowledge base isn't available", 409)
+
+    def int_param(request: Request, name: str) -> int | None:
+        try:
+            return int(request.query_params.get(name, "")) or None
+        except ValueError:
+            return None
+
+    def kb_list(request: Request) -> JSONResponse:
+        if (err := need_kb()):
+            return err
+        qp = request.query_params
+        try:
+            limit = max(1, min(int(qp.get("limit", "200")), 1000))
+            offset = max(0, int(qp.get("offset", "0")))
+        except ValueError:
+            limit, offset = 200, 0
+        out = kb.items(q=qp.get("q", "")[:200], kind="" if qp.get("kind") == "all" else qp.get("kind", ""), area=qp.get("area", ""),
+                       origin=qp.get("origin", ""), meeting_id=int_param(request, "meeting"),
+                       source_id=int_param(request, "source"), limit=limit, offset=offset)
+        out["areas"] = area_names()
+        return JSONResponse(out)
+
+    def kb_status(request: Request) -> JSONResponse:
+        if (err := need_kb()):
+            return err
+        return JSONResponse({**kb.stats(), "ollama": knowledge.ollama, "areas": area_names()})
+
+    async def kb_add(request: Request) -> JSONResponse:
+        if (err := need_kb()):
+            return err
+        b = await body(request)
+        text = str(b.get("text") or "").strip()
+        if not text or len(text) > 2000:
+            return bad("Type a fact (up to 2,000 characters)")
+        area = str(b.get("area") or "")
+        if area and area not in area_names():
+            return bad("Unknown area")
+        item_id = kb.add("fact", text, origin="you", area=area, force=True)
+        if item_id is None:
+            return bad("That fact is already in the knowledge base", 409)
+        knowledge.poke()
+        return JSONResponse(kb.get(item_id))
+
+    async def kb_edit(request: Request) -> JSONResponse:
+        if (err := need_kb()):
+            return err
+        b = await body(request)
+        text = b.get("text")
+        area = b.get("area")
+        if text is not None and (not str(text).strip() or len(str(text)) > 4000):
+            return bad("The text can't be empty (or over 4,000 characters)")
+        if area is not None and area not in ("", *area_names()):
+            return bad("Unknown area")
+        ok = kb.update(int(request.path_params["item_id"]), None if text is None else str(text), area)
+        if not ok:
+            return bad("No such item", 404)
+        knowledge.poke()
+        return JSONResponse(kb.get(int(request.path_params["item_id"])))
+
+    async def kb_delete(request: Request) -> JSONResponse:
+        if (err := need_kb()):
+            return err
+        ids = (await body(request, 200_000)).get("ids")
+        if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids) or len(ids) > 20_000:
+            return bad("ids must be a list of numbers")
+        return JSONResponse({"deleted": kb.delete(ids)})
+
+    async def kb_ask(request: Request) -> JSONResponse:
+        """The test box: exactly which items Bananas would hand Claude for this question."""
+        if (err := need_kb()):
+            return err
+        q = request.query_params.get("q", "")[:500]
+        rows = await knowledge.relevant(q) if q.strip() else []
+        return JSONResponse({"items": [{k: r.get(k) for k in ("id", "kind", "text", "area", "origin", "meeting_id",
+                                                              "source_id", "who", "at", "meeting_title",
+                                                              "source_title", "score")} for r in rows],
+                             "vector": knowledge.ollama.get("ok") is True})
+
+    def kb_sources(request: Request) -> JSONResponse:
+        if (err := need_kb()):
+            return err
+        return JSONResponse(kb.sources())
+
+    async def kb_add_source(request: Request) -> JSONResponse:
+        if (err := need_kb()):
+            return err
+        b = await body(request, 22_000_000)
+        kind = b.get("kind")
+        try:
+            if kind == "file":
+                import base64
+
+                data = base64.b64decode(str(b.get("data_b64") or ""), validate=True)
+                if not data:
+                    return bad("The file is empty")
+                sid = knowledge.add_file(Path(str(b.get("filename") or "document")).name[:200], data)
+            elif kind == "link":
+                url = str(b.get("url") or "").strip()
+                if not re.match(r"^https?://", url, re.I) or len(url) > 2000:
+                    return bad("Paste a link that starts with http:// or https://")
+                sid = knowledge.add_link(url)
+            elif kind == "text":
+                text = str(b.get("text") or "")
+                if len(text.strip()) < 20 or len(text) > 2_000_000:
+                    return bad("Paste at least a sentence or two")
+                sid = knowledge.add_text(str(b.get("title") or "")[:200], text)
+            else:
+                return bad("kind must be file, link or text")
+        except ValueError:
+            return bad("That file couldn't be read")
+        return JSONResponse({"id": sid})
+
+    async def kb_accept(request: Request) -> JSONResponse:
+        if (err := need_kb()):
+            return err
+        sid = int(request.path_params["source_id"])
+        facts = (await body(request, 500_000)).get("facts")
+        if not isinstance(facts, list):
+            return bad("facts must be a list")
+        clean = [{"fact": str(f.get("fact") or "")[:1000], "area": str(f.get("area") or "")}
+                 for f in facts if isinstance(f, dict)]
+        try:
+            n = kb.accept_source(sid, clean)
+        except ValueError as exc:
+            return bad(str(exc), 404)
+        knowledge.poke()
+        return JSONResponse({"added": n})
+
+    async def kb_more(request: Request) -> JSONResponse:
+        if (err := need_kb()):
+            return err
+        sid = int(request.path_params["source_id"])
+        if not kb.source(sid):
+            return bad("No such document", 404)
+        await knowledge.extract_more(sid)
+        return JSONResponse({"ok": True})
+
+    async def kb_delete_source(request: Request) -> JSONResponse:
+        if (err := need_kb()):
+            return err
+        return JSONResponse({"deleted": kb.delete_source(int(request.path_params["source_id"]))})
+
+    def kb_forget_list(request: Request) -> JSONResponse:
+        if (err := need_kb()):
+            return err
+        term = request.query_params.get("term", "")[:200]
+        if term.strip():
+            return JSONResponse({"matches": kb.matching(term)})
+        return JSONResponse(kb.forget_terms())
+
+    async def kb_forget_add(request: Request) -> JSONResponse:
+        if (err := need_kb()):
+            return err
+        term = str((await body(request)).get("term") or "").strip()
+        if not term or len(term) > 200:
+            return bad("Type a word or phrase (up to 200 characters)")
+        return JSONResponse(kb.add_forget(term))
+
+    async def kb_forget_remove(request: Request) -> JSONResponse:
+        if (err := need_kb()):
+            return err
+        ok = kb.remove_forget(int(request.path_params["term_id"]))
+        return JSONResponse({"ok": ok}) if ok else bad("No such term", 404)
+
     def index(request: Request) -> Response:
         return Response((STATIC_DIR / "index.html").read_bytes(), media_type="text/html; charset=utf-8",
                         headers={"cache-control": "no-cache"})
@@ -357,6 +533,20 @@ def build_app(store: Store, port: int, bot: Any = None, brain_dir: Path | None =
         Route("/api/actions/{item_id:int}", set_action, methods=["POST"]),
         Route("/api/controls", controls, methods=["POST"]),
         Route("/api/live/end", end_live, methods=["POST"]),
+        Route("/api/kb", kb_list),
+        Route("/api/kb", kb_add, methods=["POST"]),
+        Route("/api/kb/status", kb_status),
+        Route("/api/kb/ask", kb_ask),
+        Route("/api/kb/delete", kb_delete, methods=["POST"]),
+        Route("/api/kb/sources", kb_sources),
+        Route("/api/kb/sources", kb_add_source, methods=["POST"]),
+        Route("/api/kb/sources/{source_id:int}/accept", kb_accept, methods=["POST"]),
+        Route("/api/kb/sources/{source_id:int}/more", kb_more, methods=["POST"]),
+        Route("/api/kb/sources/{source_id:int}/delete", kb_delete_source, methods=["POST"]),
+        Route("/api/kb/forget", kb_forget_list),
+        Route("/api/kb/forget", kb_forget_add, methods=["POST"]),
+        Route("/api/kb/forget/{term_id:int}/delete", kb_forget_remove, methods=["POST"]),
+        Route("/api/kb/{item_id:int}", kb_edit, methods=["POST"]),
         Mount("/static", StaticFiles(directory=STATIC_DIR), name="static"),
     ]
     return LocalOnly(Starlette(routes=routes), port)

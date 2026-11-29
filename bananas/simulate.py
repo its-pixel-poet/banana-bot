@@ -60,6 +60,7 @@ async def simulate(settings, script: str, voice: bool = True, model: str | None 
     if model:
         settings.live_model = model
         settings.minutes_model = model
+        settings.view_model = model
     speaker = None
     if voice:
         from .tts import Speaker

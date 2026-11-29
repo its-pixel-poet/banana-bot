@@ -11,7 +11,7 @@ database. This skill is for looking back across meetings.
 ## Steps
 1. Read `context/company-brief.md`.
 2. Call `get_memory` for recent decisions, open questions and open action items.
-3. Use `search_meetings` for the topic the team asked about.
+3. Use `search_knowledge` for the topic the team asked about.
 4. Answer with:
    - **What was decided** — quote the team's words where possible
    - **What is still open** — action items with no owner or date, unanswered questions
