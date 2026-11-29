@@ -22,11 +22,17 @@ keep_terms = ["Bananas"]   # company and product names go in brain/keep-terms.tx
 [claude]
 # Path to the Claude Code command. Leave empty to find "claude" on your PATH.
 command = ""
-# Model and effort for live answers. "sonnet" is fast and easy on a Pro plan.
+# Which model answers what. The app picks by a fixed rule, no AI router:
+#   "Bananas, <question>" in the call  -> live_model (spoken, so speed matters most)
+#   "Bananas, what do you think?" or /bananas view -> view_model
+#   minutes, fact extraction and reading documents after the call -> minutes_model
+# "sonnet" starts speaking sooner and is easy on a Pro plan. If your plan has no Opus in Claude Code
+# (check with /model), Bananas falls back to the live model automatically.
 live_model = "sonnet"
 live_effort = "low"
-# Model and effort for the minutes after the call.
-minutes_model = "sonnet"
+view_model = "opus"
+view_effort = "medium"
+minutes_model = "opus"
 minutes_effort = "medium"
 
 [transcription]
@@ -55,6 +61,22 @@ length_scale = 0.95
 # (transcripts, minutes, decisions, action items) lives in that one database on this PC.
 # Never shared, never committed to Git.
 data_dir = "data"
+
+[knowledge]
+# The knowledge base lives in the same database. Vectors come from a local embedding model run by
+# Ollama on this PC (setup installs it); nothing is sent anywhere to be embedded.
+ollama_url = "http://127.0.0.1:11434"
+# qwen3-embedding:0.6b is the default; bge-m3 is a good choice for calls that mix Hindi and English.
+# Changing it re-embeds everything in the background.
+embed_model = "qwen3-embedding:0.6b"
+# How many knowledge items go with each question.
+top_k = 8
+# Claude reads at most this many characters of a document for facts (about 15 pages). The whole
+# document is still searchable; for longer ones the dashboard asks before reading more.
+doc_extract_chars = 40000
+# Calls longer than this (minutes) get a rolling summary during the call and are written up in
+# 20-minute parts afterwards.
+long_meeting_minutes = 45
 
 [mcp]
 # Local port for the MCP server that Claude Code uses to look things up. Localhost only.

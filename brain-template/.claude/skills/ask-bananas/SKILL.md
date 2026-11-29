@@ -5,7 +5,8 @@ description: Answer a live business question during a meeting. Use when someone 
 
 # Ask Bananas
 
-1. Read `context/company-brief.md` and call `get_memory` for past decisions (skip if already done this session).
+1. Use the knowledge under "What you know" in the message. Only if it's not enough, call
+   `search_knowledge` for the topic (skip lookups for quick questions: they make the team wait).
 2. Classify the question:
    - **Quick** (a fact, a definition, a sanity check) → answer yourself in a few lines.
    - **Strategic** (pricing, which customer, which channel, go/no-go) → run the relevant
@@ -18,6 +19,6 @@ description: Answer a live business question during a meeting. Use when someone 
    - **To check:** what data or test would confirm it (if relevant)
 4. For anything time-sensitive (tax rates, regulations, competitor prices, platform rules),
    search the web and cite the source.
-5. If the answer depends on something not in the brief, say so and ask the one question that
+5. If the answer depends on something not in the brief or the knowledge base, say so and ask the one question that
    would unblock it.
 6. If the question led to a decision, say so plainly; the minutes will record it in the database.

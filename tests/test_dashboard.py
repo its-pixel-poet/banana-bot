@@ -101,14 +101,20 @@ def test_export_markdown(client):
 
 
 def test_mindmap_scores_brief_and_meetings(tmp_path):
+    from types import SimpleNamespace
+
+    from bananas.kb import KnowledgeBase
+
     store = Store(tmp_path / "data")
-    seed(store)
+    kb = KnowledgeBase(store)
+    kb.ingest_meeting(seed(store))
     brief = tmp_path / "brain" / "context"
     brief.mkdir(parents=True)
     (brief / "company-brief.md").write_text(
         "# Company Brief\n_Onboarding status: done_\n\n## What we sell\n- **Pricing:** per reel\n- **Ideal client:**\n"
         "\n## Key risks\n_(top 5)_\n\n## Hiring pipeline\nTwo editors on trial\n", encoding="utf-8")
-    c = TestClient(build_app(store, PORT, brain_dir=tmp_path / "brain"), base_url=f"http://127.0.0.1:{PORT}")
+    c = TestClient(build_app(store, PORT, brain_dir=tmp_path / "brain", knowledge=SimpleNamespace(kb=kb)),
+                   base_url=f"http://127.0.0.1:{PORT}")
     d = c.get("/api/mindmap", headers=OK_HOST).json()
     areas = {a["key"]: a for a in d["areas"]}
     assert d["brief_found"] and d["onboarding"] == "done"

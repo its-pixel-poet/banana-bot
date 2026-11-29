@@ -57,6 +57,36 @@ def doctor(settings, skip_claude: bool = False) -> int:
         good &= _line(False, "Redaction", f"{exc}. Run: python -m spacy download {settings.spacy_model}")
 
     try:
+        import sqlite3
+
+        import sqlite_vec
+
+        db = sqlite3.connect(":memory:")
+        db.enable_load_extension(True)
+        sqlite_vec.load(db)
+        ver = db.execute("select vec_version()").fetchone()[0]
+        _line(True, "Vector search (sqlite-vec)", ver)
+    except Exception as exc:
+        _line(None, "Vector search (sqlite-vec)", f"{exc}. Knowledge search uses keywords only. "
+              "Run setup again to install it.")
+
+    try:
+        from .embed import EmbedConfig, Embedder
+
+        ok, detail = Embedder(EmbedConfig(url=settings.ollama_url, model=settings.embed_model)).check()
+        _line(True if ok else None, "Local embeddings (Ollama)", detail if ok else
+              f"{detail}. Knowledge search uses keywords only until this works.")
+    except Exception as exc:
+        _line(None, "Local embeddings (Ollama)", str(exc))
+
+    try:
+        import pypdf  # noqa: F401
+
+        _line(True, "PDF reading", "pypdf installed")
+    except ImportError:
+        _line(None, "PDF reading", "pypdf missing, PDFs can't be added. Run setup again.")
+
+    try:
         from .tts import Speaker
 
         Speaker(settings.models_dir, settings.piper_voice).to_discord("Test.")

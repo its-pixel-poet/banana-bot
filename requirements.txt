@@ -7,3 +7,5 @@ mcp==2.3.0
 uvicorn==0.55.0
 pydantic==2.14.4
 numpy==2.4.6
+sqlite-vec==0.1.9
+pypdf==7.0.0

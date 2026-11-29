@@ -2,7 +2,7 @@
 # Safe to run again: it skips anything that is already done.
 #
 #   -Brain <file.zip>   unpack your private brain folder (agent persona + company brief) into brain\
-#   -SkipModels         don't download the speech, voice and redaction models now
+#   -SkipModels         don't download the speech, voice, redaction and embedding models now
 
 param(
     [string]$Brain = "",
@@ -15,7 +15,7 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 
-function Step($n, $text) { Write-Host ""; Write-Host "[$n/9] $text" -ForegroundColor Cyan }
+function Step($n, $text) { Write-Host ""; Write-Host "[$n/10] $text" -ForegroundColor Cyan }
 function Ok($text) { Write-Host "      $text" -ForegroundColor Green }
 function Warn($text) { Write-Host "      $text" -ForegroundColor Yellow }
 function Fail($text) { Write-Host ""; Write-Host "Setup stopped: $text" -ForegroundColor Red; Read-Host "Press Enter to close"; exit 1 }
@@ -282,8 +282,34 @@ else {
     if ($LASTEXITCODE -ne 0) { Warn "Some models didn't download. Run setup again, or they'll download on first start." }
 }
 
-# ---------------------------------------------------------------- 9. Check
-Step 9 "Checking everything"
+# ---------------------------------------------------------------- 9. Ollama
+Step 9 "Ollama: local embedding model for knowledge search (stays on this PC)"
+if (-not (Have "ollama") -and (Have "winget")) { Winget-Install "Ollama.Ollama" "Ollama" }
+if (Have "ollama") {
+    $embedModel = "qwen3-embedding:0.6b"
+    if (Test-Path "config.toml") {
+        $m = Select-String -Path "config.toml" -Pattern '^\s*embed_model\s*=\s*"([^"]+)"' | Select-Object -First 1
+        if ($m) { $embedModel = $m.Matches[0].Groups[1].Value }
+    }
+    if ($SkipModels) { Warn "Skipped. Later, run: ollama pull $embedModel" }
+    else {
+        Write-Host "      Downloading $embedModel (about 600 MB, skipped if you already have it)."
+        & ollama pull $embedModel
+        if ($LASTEXITCODE -ne 0) {
+            # Just installed: the Ollama server may not be running yet.
+            Start-Process "ollama" -ArgumentList "serve" -WindowStyle Hidden -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 5
+            & ollama pull $embedModel
+        }
+        if ($LASTEXITCODE -ne 0) { Warn "Couldn't download it. Start the Ollama app, then run: ollama pull $embedModel" }
+        else { Ok "$embedModel ready" }
+    }
+} else {
+    Warn "Ollama isn't installed. Bananas still works, with keyword search only. Get it from ollama.com"
+}
+
+# ---------------------------------------------------------------- 10. Check
+Step 10 "Checking everything"
 & $vpy -m bananas doctor
 
 Write-Host ""

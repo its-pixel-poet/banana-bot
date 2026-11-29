@@ -9,8 +9,10 @@ when the call ends: summary, decisions, action items and open questions.
   removed on your PC before any text goes to Claude. Discord names are kept so answers make sense.
 - **Uses your Claude subscription.** The thinking is done by [Claude Code](https://docs.claude.com/en/docs/claude-code)
   on your own login (a Pro plan works). No API key, no per-token bill.
-- **Remembers.** Every transcript, decision and action item goes in one local database on your PC
-  (`data/bananas.db`). Bananas looks things up there in later meetings.
+- **Remembers, and you decide what.** After each call, the facts, decisions and action items go
+  into a knowledge base in one local database on your PC (`data/bananas.db`). Bananas answers from
+  that knowledge, not from old transcripts. You can edit or delete anything in it, block words it
+  should forget, and add documents, links and notes.
 - **Editable personality.** Who Bananas is, what it knows and how it talks are plain Markdown files.
   Add skills by dropping a folder in.
 
@@ -87,6 +89,12 @@ by Bananas itself, reads the same local database, and only this PC can open it.
   update as people talk.
 - **Search:** every word you type has to appear in the line; it covers transcripts and notes.
 - **Action items:** everything still open across all meetings, by owner. Tick items off when done.
+- **Knowledge:** everything Bananas remembers, by type, area and where it came from. Edit or
+  delete any fact (deleted facts never come back, not even from old transcripts), add a fact by
+  hand, or add a PDF, Word file, link or pasted text: Bananas picks out the key facts for you to
+  check before they're saved, and makes the whole document searchable. The **Forget** list blocks
+  words or names from ever being remembered, and **Test** shows what Bananas would find for a
+  question.
 - **Mind map:** what Bananas knows about each part of the business (from the company brief and the
   meetings), with a 0-100 score per area so you can see where it's thin.
 - **Export:** a meeting's notes, or notes plus transcript, as a Markdown file, or copied to paste
@@ -103,6 +111,8 @@ the port, or stop it opening the browser under `[dashboard]` in `config.toml`.
 |---|---|---|
 | Audio | Nowhere. Processed in memory and dropped | Never |
 | Transcripts, minutes, decisions, action items, redaction maps | `data\bananas.db` (SQLite) | Never |
+| Knowledge base (facts, document text, search vectors) | `data\bananas.db` (SQLite). Vectors are made by Ollama on this PC | Never |
+| Documents and links you add | Read on this PC. Only redacted text goes to Claude Code to pick out the facts | Yes, redacted, to Anthropic |
 | Redacted text of the meeting | Sent to Claude Code when you ask a question and for the minutes | Yes, to Anthropic, under your Claude account |
 | Transcript lines, answers and minutes | Posted in your Discord text channel | Yes, to your Discord server |
 | Your company brief and persona | `brain\` | Only as part of what Claude Code reads |
@@ -130,7 +140,19 @@ Discord voice ──► Node bridge (discord.js) ──► Python app ──► 
 - The **Python app** (`bananas\`) transcribes, redacts, stores, detects "Bananas, ..." and speaks.
 - **Claude Code** runs as one long-lived session per meeting, so follow-up questions are fast. It
   reaches back into Bananas through a small MCP server on `127.0.0.1` with tools to read the
-  current transcript, search past meetings, see past decisions and save the minutes.
+  current transcript, search the knowledge base, see past decisions and save the minutes.
+- The **knowledge base** lives in the same SQLite file: keyword search (FTS5) plus vector search
+  ([sqlite-vec](https://github.com/asg017/sqlite-vec)) with vectors from a small local model in
+  [Ollama](https://ollama.com) (`qwen3-embedding:0.6b`). Before each question, Bananas finds the
+  most relevant knowledge and sends it, redacted, with the question. Without Ollama it still works
+  with keyword search only.
+- **Which Claude model:** a fixed rule in `config.toml`. Quick spoken answers use `live_model`
+  (Sonnet, fastest first word). "Share your view" uses `view_model` and the minutes use
+  `minutes_model` (both Opus). If Opus fails, Bananas falls back to Sonnet.
+- **Long calls:** the transcript is tidied (filler and repeats removed) before it's sent. Calls over
+  45 minutes get their minutes written in 20-minute parts. During a long call, Bananas keeps a short
+  rolling summary, so a question sends the last 10 minutes word for word plus the summary and the
+  earlier lines that match, instead of the whole call.
 
 ## Commands
 

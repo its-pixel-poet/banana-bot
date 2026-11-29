@@ -92,7 +92,7 @@ You can change the name in `config.toml` (`text_channel`).
 Double-click **`setup.bat`** in the Bananas folder. If Windows shows "Windows protected your PC",
 click **More info**, then **Run anyway** (the script isn't signed).
 
-Setup goes through nine steps. Anything you already have is detected and skipped, so it's always
+Setup goes through ten steps. Anything you already have is detected and skipped, so it's always
 safe to run again.
 
 | Step | What it does | What you do |
@@ -105,7 +105,8 @@ safe to run again.
 | 6. Discord bridge | Installs the Node packages that connect to Discord voice | Nothing |
 | 7. Settings | Creates `config.toml`, asks for the bot token, checks it with Discord, opens the invite page if the bot isn't in a server yet, and creates your private `brain` folder | Follow section 2, paste the token, authorize the bot |
 | 8. Models | Downloads the Whisper speech model, the Piper voice and the spaCy redaction model (about 2 GB the first time) | Wait |
-| 9. Check | Runs `bananas doctor`, which tests every part, including a short test message to Claude Code | Look for any **FAIL** lines (see [Troubleshooting](#6-troubleshooting)) |
+| 9. Ollama | Installs [Ollama](https://ollama.com) if it's missing and downloads the small embedding model `qwen3-embedding:0.6b` (about 600 MB). It runs on this PC and makes knowledge search smarter. Optional: without it Bananas uses keyword search | Approve the prompt if one appears |
+| 10. Check | Runs `bananas doctor`, which tests every part, including a short test message to Claude Code | Look for any **FAIL** lines (see [Troubleshooting](#6-troubleshooting)) |
 
 Setup options (run them from a terminal in the Bananas folder):
 
@@ -164,5 +165,8 @@ Logs are in `data\logs\bananas.log`.
 | "Whisper could not use the GPU" in the log | Update your NVIDIA driver from [nvidia.com/drivers](https://www.nvidia.com/en-us/drivers/), then run setup again. Bananas uses the CPU in the meantime. |
 | Bananas transcribes but doesn't answer | Start the sentence with its name: "Bananas, ...". Check that `doctor` shows Claude Code OK. If you're not logged in, run `claude auth login`. |
 | Bananas says your Claude usage limit is reached | Bananas keeps transcribing and writes the minutes when your limit resets. Use `/bananas minutes` to retry sooner. |
+| `doctor` shows WARN for "Local embeddings (Ollama)" | Start the Ollama app (it sits in the system tray), then run `ollama pull qwen3-embedding:0.6b`. Bananas fills in the missing vectors by itself once Ollama is back. |
+| A document says "no readable text" | It's probably a scanned PDF (pictures of pages). Copy the text in by hand with **Add, Text** on the Knowledge page. |
+| Upgrading from an older Bananas | Your `config.toml` is kept. To have the minutes written by Opus, set `minutes_model = "opus"` under `[claude]` (new installs do this already). Your past meetings are added to the knowledge base on the first start. |
 | The voice sounds too fast or slow | Change `length_scale` in `config.toml` (higher is slower). |
 | Something else | Open an [issue on GitHub](https://github.com/its-pixel-poet/banana-bot/issues). Describe it in words and never paste transcripts, tokens or company details. |

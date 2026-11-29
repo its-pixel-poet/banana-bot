@@ -27,5 +27,10 @@ chmod 600 .env 2>/dev/null || true
 [ -f brain/CLAUDE.md ] || cp -R brain-template brain
 
 .venv/bin/python -m bananas download || echo "Some models didn't download; they'll download on first start."
+if command -v ollama >/dev/null; then
+  ollama pull qwen3-embedding:0.6b || echo "Couldn't pull the embedding model. Start Ollama, then: ollama pull qwen3-embedding:0.6b"
+else
+  echo "Optional: install Ollama (ollama.com) and run 'ollama pull qwen3-embedding:0.6b' for smarter knowledge search."
+fi
 .venv/bin/python -m bananas doctor || true
 echo "Done. Start Bananas with ./start.sh"
