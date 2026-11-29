@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 if TYPE_CHECKING:
     from .knowledge import Knowledge
     from .meeting import Meeting
+    from .redact import Redactor
     from .store import Store
 
 log = logging.getLogger(__name__)
@@ -32,6 +33,7 @@ class ActionItem(BaseModel):
     owner: str = Field(default="no owner", description="Discord name of the owner, or 'no owner'")
     task: str
     due: str = Field(default="no date", description="Due date as said in the meeting, or 'no date'")
+    asked_by: str = Field(default="", description="Only for Bananas' own tasks: Discord name of who asked for it")
 
 
 class KnowledgeFact(BaseModel):
@@ -39,7 +41,8 @@ class KnowledgeFact(BaseModel):
     area: str = Field(default="", description="snapshot, team, money, offer, market, goals, admin, risks or ''")
 
 
-async def memory_digest(knowledge: "Knowledge", meeting: "Meeting | None", limit: int = 8) -> str:
+async def memory_digest(knowledge: "Knowledge", meeting: "Meeting | None", limit: int = 8,
+                        redactor: "Redactor | None" = None) -> str:
     """Recent decisions, open questions, open action items and facts from the knowledge base, redacted."""
     kb = knowledge.kb
     exclude = meeting.id if meeting else None
@@ -47,7 +50,7 @@ async def memory_digest(knowledge: "Knowledge", meeting: "Meeting | None", limit
     for title, kinds in (("Recent decisions", ("decision",)), ("Open questions", ("question",)),
                          ("Open action items", ("action",)), ("Recent facts", ("fact",))):
         rows = kb.recent(kinds, limit, exclude_meeting=exclude)
-        text = await knowledge.for_agent(rows, meeting.redactor if meeting else None) if rows else "- none"
+        text = await knowledge.for_agent(rows, redactor or (meeting.redactor if meeting else None)) if rows else "- none"
         parts.append(f"{title}:\n{text}")
     return "\n".join(parts)
 
@@ -57,8 +60,15 @@ class MinutesSaved(BaseModel):
     message: str
 
 
+class Source(BaseModel):
+    title: str = Field(description="Page title or site name")
+    url: str = Field(description="The address you actually opened")
+
+
 def build_server(store: "Store", current: Callable[[], "Meeting | None"],
-                 on_minutes: Callable[[int, dict], None], knowledge: "Knowledge"):
+                 on_minutes: Callable[[int, dict], None], knowledge: "Knowledge",
+                 task_redactor: Callable[[], "Redactor | None"] = lambda: None,
+                 on_task_report: Callable[[int, dict], str] | None = None):
     from mcp.server.mcpserver import MCPServer
 
     server = MCPServer(
@@ -69,9 +79,15 @@ def build_server(store: "Store", current: Callable[[], "Meeting | None"],
                      "be used as written.",
     )
 
-    def safe(text: str) -> str:
+    def redactor() -> "Redactor | None":
+        """The meeting's redactor during a call, the task's while Bananas works on a task, so the same
+        placeholder always means the same person within one conversation."""
         m = current()
-        return m.redactor.final_check(text) if m else text
+        return m.redactor if m else task_redactor()
+
+    def safe(text: str) -> str:
+        r = redactor()
+        return r.final_check(text) if r else text
 
     @server.tool(description="Lines spoken in the current meeting, with Discord names. "
                              "minutes_back limits it to the last N minutes (0 = whole meeting).")
@@ -90,12 +106,12 @@ def build_server(store: "Store", current: Callable[[], "Meeting | None"],
         rows = await knowledge.relevant(query, exclude_meeting=m.id if m else None, k=max(1, min(limit, 20)))
         if not rows:
             return "Nothing in the knowledge base matches."
-        return safe(await knowledge.for_agent(rows, m.redactor if m else None))
+        return safe(await knowledge.for_agent(rows, redactor()))
 
     @server.tool(description="The latest from the knowledge base: recent decisions, open questions, open "
                              "action items and facts.")
     async def get_memory(limit: int = 8) -> str:
-        return safe(await memory_digest(knowledge, current(), max(1, min(limit, 30))))
+        return safe(await memory_digest(knowledge, current(), max(1, min(limit, 30)), redactor()))
 
     @server.tool(description="Action items across all meetings. status: 'open', 'done' or 'all'.")
     def list_action_items(status: str = "open") -> str:
@@ -133,6 +149,26 @@ def build_server(store: "Store", current: Callable[[], "Meeting | None"],
             log.exception("save_minutes failed")
             return MinutesSaved(ok=False, message=f"Could not save: {exc}")
         return MinutesSaved(ok=True, message="Minutes saved and posted.")
+
+    @server.tool(description="Save your report on a task you were given after a meeting. Call exactly once, at the "
+                             "end. status: 'done', 'partial' (ran out of steps or couldn't find enough) or "
+                             "'needs_person' (it needs someone to act: send, call, pay, sign). summary: 2 to 4 short "
+                             "lines with the answer itself. report: the full answer in Markdown. sources: only pages "
+                             "you actually opened. facts: up to 5 short, self-contained facts worth remembering about "
+                             "the business or its market; the team reviews them before they are kept. reason: for "
+                             "needs_person or partial, one line on why.")
+    def save_task_report(task_id: int, status: str, summary: str, report: str, sources: list[Source],
+                         facts: list[KnowledgeFact], reason: str = "") -> MinutesSaved:
+        if not on_task_report:
+            return MinutesSaved(ok=False, message="Tasks are turned off.")
+        try:
+            msg = on_task_report(task_id, {"status": status.strip().lower(), "summary": summary, "report": report,
+                                           "sources": [x.model_dump() for x in sources],
+                                           "facts": [f.model_dump() for f in facts], "reason": reason})
+        except Exception as exc:
+            log.warning("save_task_report refused: %s", exc)
+            return MinutesSaved(ok=False, message=f"Could not save: {exc}")
+        return MinutesSaved(ok=True, message=msg)
 
     return server
 

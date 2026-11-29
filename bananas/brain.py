@@ -30,6 +30,10 @@ class RateLimited(ClaudeError):
         self.resets_at = resets_at
 
 
+class OutOfTurns(ClaudeError):
+    """The session used all the turns it was given (--max-turns)."""
+
+
 def find_claude(configured: str = "") -> list[str]:
     """Returns the argv prefix that starts Claude Code on this OS."""
     if configured:
@@ -63,8 +67,13 @@ class TurnResult:
 
 class ClaudeSession:
     def __init__(self, *, command: list[str], cwd: Path, mcp_config: Path | None, model: str,
-                 effort: str, purpose: str = "live") -> None:
+                 effort: str, purpose: str = "live", tools: list[str] | None = None,
+                 extra_args: list[str] | None = None) -> None:
         self.command = command
+        # Built-in tools this session may use. Default: only Skill (so dropped-in skills work).
+        self.tools = tools or ["Skill"]
+        self.extra_args = extra_args or []
+        self.tool_uses: list[dict] = []   # every tool call Claude made, e.g. {"name": "WebFetch", "input": {...}}
         self.cwd = cwd
         self.mcp_config = mcp_config
         self.model = model
@@ -86,9 +95,10 @@ class ClaudeSession:
             "--no-session-persistence",
             "--model", self.model,
             "--effort", self.effort,
-            # Built-in tools: only Skill (so dropped-in skills work). No files, shell or web.
-            "--tools", "Skill",
-            "--allowedTools", "Skill", "mcp__bananas",
+            # Built-in tools: only what this session needs. Live calls get Skill only: no files, shell or web.
+            "--tools", ",".join(self.tools),
+            "--allowedTools", *self.tools, "mcp__bananas",
+            *self.extra_args,
         ]
         if self.mcp_config:
             args += ["--mcp-config", str(self.mcp_config), "--strict-mcp-config"]
@@ -160,9 +170,11 @@ class ClaudeSession:
                         # A new block (e.g. after a tool call): keep sentences apart.
                         result.text += "\n"
                         yield "\n"
-                elif etype == "assistant" and not streamed_any:
+                elif etype == "assistant":
                     for block in event.get("message", {}).get("content", []):
-                        if block.get("type") == "text":
+                        if block.get("type") == "tool_use":
+                            self.tool_uses.append({"name": block.get("name", ""), "input": block.get("input") or {}})
+                        elif block.get("type") == "text" and not streamed_any:
                             result.text += block["text"]
                             yield block["text"]
                 elif etype == "result":
@@ -174,6 +186,8 @@ class ClaudeSession:
                         text = json.dumps(event)[:500].lower()
                         if "limit" in text and ("usage" in text or "rate" in text):
                             raise RateLimited(self.resets_at)
+                        if event.get("subtype") == "error_max_turns":
+                            raise OutOfTurns("Claude Code used all its turns")
                         raise ClaudeError(f"Claude Code error: {event.get('subtype')} {event.get('result', '')}")
                     return
                 elif etype == "_rate_limited":

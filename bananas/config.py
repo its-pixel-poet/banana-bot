@@ -53,6 +53,15 @@ class Settings:
     knowledge_top_k: int = 8
     doc_extract_chars: int = 40000
     long_meeting_minutes: int = 45
+    # Tasks Bananas does after a call (see [tasks] in config.example.toml).
+    tasks_enabled: bool = True
+    tasks_auto_run: bool = True
+    task_model: str = "sonnet"
+    task_effort: str = "medium"
+    task_max_per_meeting: int = 3
+    task_max_turns: int = 20
+    task_max_minutes: int = 10
+    task_max_usage: int = 60      # percent of the 5-hour window; above it tasks wait for the reset
 
 
 def _path(value: str, base: Path) -> Path:
@@ -69,6 +78,7 @@ def load_settings(app_dir: Path = APP_DIR) -> Settings:
     d, a, c = cfg.get("discord", {}), cfg.get("agent", {}), cfg.get("claude", {})
     t, r, v = cfg.get("transcription", {}), cfg.get("redaction", {}), cfg.get("voice", {})
     s, m, k = cfg.get("storage", {}), cfg.get("mcp", {}), cfg.get("knowledge", {})
+    tk = cfg.get("tasks", {})
     return Settings(
         app_dir=app_dir,
         discord_token=os.environ.get("DISCORD_TOKEN", ""),
@@ -99,6 +109,14 @@ def load_settings(app_dir: Path = APP_DIR) -> Settings:
         knowledge_top_k=int(k.get("top_k", 8)),
         doc_extract_chars=int(k.get("doc_extract_chars", 40000)),
         long_meeting_minutes=int(k.get("long_meeting_minutes", 45)),
+        tasks_enabled=bool(tk.get("enabled", True)),
+        tasks_auto_run=bool(tk.get("auto_run", True)),
+        task_model=tk.get("model", "sonnet"),
+        task_effort=tk.get("effort", "medium"),
+        task_max_per_meeting=max(0, int(tk.get("max_per_meeting", 3))),
+        task_max_turns=max(3, int(tk.get("max_turns", 20))),
+        task_max_minutes=max(2, int(tk.get("max_minutes", 10))),
+        task_max_usage=max(5, min(100, int(tk.get("max_usage", 60)))),
     )
 
 
@@ -113,3 +131,20 @@ def ensure_brain(settings: Settings, app_dir: Path = APP_DIR) -> bool:
     template = app_dir / "brain-template"
     shutil.copytree(template, settings.brain_dir, dirs_exist_ok=True)
     return True
+
+
+def add_missing_skills(settings: Settings, app_dir: Path = APP_DIR) -> list[str]:
+    """Copies skills that are new in brain-template/ (e.g. do-task) into an existing brain folder.
+    Skills you already have are never touched, so your own edits stay. Returns the names added."""
+    import shutil
+
+    src = app_dir / "brain-template" / ".claude" / "skills"
+    dst = settings.brain_dir / ".claude" / "skills"
+    if not src.is_dir() or not (settings.brain_dir / "CLAUDE.md").exists():
+        return []
+    added = []
+    for skill in sorted(p for p in src.iterdir() if p.is_dir()):
+        if not (dst / skill.name).exists():
+            shutil.copytree(skill, dst / skill.name)
+            added.append(skill.name)
+    return added

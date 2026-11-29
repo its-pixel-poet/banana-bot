@@ -17,6 +17,7 @@ from .longcall import (RECENT_MINUTES, RESEND_WORDS, format_turns, keyword_match
 from .meeting import Meeting, parse_wake
 from .redact import PLACEHOLDER_RE, Redactor
 from .store import Store, now
+from .tasks import Tasks, deferred_task
 from .tts import SentenceSplitter
 
 log = logging.getLogger(__name__)
@@ -66,6 +67,7 @@ class BananasApp:
         self.loop: asyncio.AbstractEventLoop | None = None
         self.mcp = None
         self.knowledge = Knowledge(settings, self.store, self._new_redactor, claude_cmd=self.claude_cmd)
+        self.tasks = Tasks(self)
 
     async def shutdown(self) -> None:
         if self.meeting:
@@ -76,6 +78,7 @@ class BananasApp:
                     await asyncio.wait_for(task, timeout=600)
                 except (asyncio.TimeoutError, asyncio.CancelledError):
                     pass
+        await self.tasks.stop()
         if self.mcp:
             await self.mcp.stop()
         await self.knowledge.stop()
@@ -86,7 +89,9 @@ class BananasApp:
         asyncio.create_task(self._stt_worker())
         from .mcp_tools import McpRunner, build_server
 
-        server = build_server(self.store, lambda: self.meeting, self._on_minutes_threadsafe, self.knowledge)
+        server = build_server(self.store, lambda: self.meeting, self._on_minutes_threadsafe, self.knowledge,
+                              task_redactor=lambda: self.tasks.active.redactor if self.tasks.active else None,
+                              on_task_report=self.tasks.on_report)
         self.mcp = McpRunner(server, self.s.mcp_port)
         self.mcp.start()
         # Meetings from before the knowledge base existed are added once; vectors follow in the background.
@@ -100,6 +105,8 @@ class BananasApp:
         # Meetings whose minutes were waiting (e.g. on a usage limit) get another go.
         for row in self.store.pending_minutes():
             self._schedule_minutes(int(row["id"]), delay=30)
+        if self.s.tasks_enabled:
+            self.tasks.start()
 
     def _new_redactor(self) -> Redactor:
         return Redactor(self.s.spacy_model, keep_terms=self._keep_terms(), always_redact=self.s.always_redact)
@@ -226,6 +233,7 @@ class BananasApp:
         for session in (m.session, m.view_session):
             if session:
                 await session.close()
+        self.tasks.kick()   # tasks wait while a call is running
         lines = self.store.utterances(m.id)
         if not lines:
             await self.out.post(m.text_channel_id, "Bananas left. Nothing was said, so there are no minutes.")
@@ -388,6 +396,8 @@ class BananasApp:
             if req:
                 await self.out.reply(req, "I'm not in a meeting. Use `/bananas join` first.")
             return ""
+        if kind == "question" and self.s.tasks_enabled and (later := deferred_task(question)):
+            return await self.remember_for_later(m, later, asked_by=asked_by, via=via, req=req)
         timings = dict(timings or {})
         async with self._answer_lock:
             if not self.meeting or self.meeting.id != m.id:
@@ -452,6 +462,22 @@ class BananasApp:
         log.info("Answered %s from %s; timings %s", kind, asked_by, timings)
         return spoken
 
+    async def remember_for_later(self, m: Meeting, task: str, *, asked_by: str, via: str,
+                                 req: str | None = None) -> str:
+        """'Bananas, after the call, research X': no live answer. The minutes record it as Bananas' action
+        item, and Bananas works on it once the call is over."""
+        reply = "Noted. I'll do that after the call and post what I find."
+        self.store.add_ask(m.id, asked_by, via, "later", task, reply, {})
+        t = now()
+        self.store.add_utterance(m.id, "bananas", "Bananas", t, t, f"{reply} (Task for Bananas: {task})",
+                                 m.redactor.final_check(f"{reply} (Task for Bananas: {m.redactor.redact(task)})"))
+        if req:
+            await self.out.reply(req, f"**Bananas (to {asked_by}):** {reply}\n> {task}")
+        elif m.text_channel_id:
+            await self.out.post(m.text_channel_id, f"**Bananas (to {asked_by}):** {reply} _(Task: {task})_")
+        asyncio.create_task(self.announce(reply))
+        return reply
+
     async def _stream(self, session: ClaudeSession, message: str, sentences: asyncio.Queue, timings: dict,
                       t_start: float, meeting_id: int) -> str:
         splitter = SentenceSplitter()
@@ -512,6 +538,8 @@ class BananasApp:
             await self.end_meeting(reason=f"{user['name']} ended it")
         elif name == "actions":
             await self.out.reply(req, self._actions_text())
+        elif name == "tasks":
+            await self.out.reply(req, self.tasks.summary_text())
         elif name == "minutes":
             pending = self.store.pending_minutes()
             if not pending:
@@ -573,7 +601,11 @@ class BananasApp:
                 "Keep placeholders like <PERSON_1> exactly as written. Tags must come from: product, "
                 "pricing, sales, marketing, clients, finance, hiring, admin-legal, other. In `facts`, list the new "
                 "things worth remembering about the business, each one short sentence that makes sense on its own. "
-                "After the tool call, reply with one line: done.")
+                "When someone asked Bananas to do something after the call, or Bananas said it would check something "
+                "after the call, add an action item with owner 'Bananas' and asked_by set to who asked. Write that task "
+                "so it makes sense on its own: what to find out or produce, and what for. Bananas can research, "
+                "compare, analyse and draft; work that needs a person (sending, calling, paying) keeps a person as "
+                "owner. After the tool call, reply with one line: done.")
             models = [(self.s.minutes_model, self.s.minutes_effort)]
             if self.s.minutes_model != self.s.live_model:
                 models.append((self.s.live_model, "medium"))   # e.g. no Opus on this plan
@@ -656,6 +688,8 @@ class BananasApp:
         assert self.loop
         self.loop.call_soon_threadsafe(self.knowledge.poke)
         asyncio.run_coroutine_threadsafe(self.out.post(row["text_channel_id"], text), self.loop)
+        if self.s.tasks_enabled:
+            self.loop.call_soon_threadsafe(self.tasks.from_minutes, meeting_id)
 
     def _minutes_markdown(self, meeting_id: int, mi: dict) -> str:
         """Minutes for people: real names put back. Stays on this PC and in your Discord."""

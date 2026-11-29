@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS kb_items (
     kind TEXT NOT NULL,               -- fact | decision | action | question | summary | chunk
     text TEXT NOT NULL,               -- real words, local only; redacted before Claude sees them
     area TEXT NOT NULL DEFAULT '',    -- mind-map area key, '' = not placed
-    origin TEXT NOT NULL,             -- meeting | document | you
+    origin TEXT NOT NULL,             -- meeting | document | task | you
     meeting_id INTEGER,
     source_id INTEGER,
     ref_table TEXT,                   -- the decisions / action_items / open_questions row it mirrors
@@ -58,7 +58,7 @@ CREATE INDEX IF NOT EXISTS kb_items_embedded ON kb_items(embedded);
 CREATE VIRTUAL TABLE IF NOT EXISTS kb_fts USING fts5(text, tokenize='unicode61 remove_diacritics 2');
 CREATE TABLE IF NOT EXISTS kb_sources (
     id INTEGER PRIMARY KEY,
-    kind TEXT NOT NULL,               -- file | link | text
+    kind TEXT NOT NULL,               -- file | link | text | task (facts from a Bananas task)
     title TEXT NOT NULL,
     url TEXT,
     filename TEXT,
@@ -630,10 +630,12 @@ class KnowledgeBase:
         return r
 
     def accept_source(self, source_id: int, facts: list[dict]) -> int:
-        """Saves the facts you kept from a document, plus the document itself as searchable excerpts."""
+        """Saves the facts you kept from a document, plus the document itself as searchable excerpts.
+        For a task's report only the facts you kept are saved."""
         src = self.source(source_id)
         if not src:
             raise ValueError("No such document")
+        origin = "task" if src["kind"] == "task" else "document"
         pats = self._patterns()
         n = 0
         for f in facts:
@@ -642,9 +644,9 @@ class KnowledgeBase:
             if not area:
                 hits = place(text)
                 area = hits[0].key if hits else ""
-            if self.add("fact", text, origin="document", source_id=source_id, area=area, patterns=pats):
+            if self.add("fact", text, origin=origin, source_id=source_id, area=area, patterns=pats):
                 n += 1
-        if not self._q("SELECT 1 FROM kb_items WHERE source_id = ? AND kind = 'chunk' LIMIT 1", (source_id,)):
+        if origin == "document" and not self._q("SELECT 1 FROM kb_items WHERE source_id = ? AND kind = 'chunk' LIMIT 1", (source_id,)):
             for chunk in chunk_document(self.scrub_text(src.get("body") or "", pats)):
                 hits = place(chunk)
                 self.add("chunk", chunk, origin="document", source_id=source_id,

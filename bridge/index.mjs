@@ -51,6 +51,7 @@ const command = new SlashCommandBuilder()
   .addSubcommand((s) => s.setName('view').setDescription("Bananas shares its view on what's been discussed"))
   .addSubcommand((s) => s.setName('stop').setDescription('Stop Bananas talking'))
   .addSubcommand((s) => s.setName('actions').setDescription('List open action items from all meetings'))
+  .addSubcommand((s) => s.setName('tasks').setDescription('What Bananas is working on after your calls'))
   .addSubcommand((s) => s.setName('minutes').setDescription('Write minutes for meetings that are still waiting'));
 
 const pending = new Map(); // request id -> interaction
