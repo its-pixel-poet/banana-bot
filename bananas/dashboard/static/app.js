@@ -88,6 +88,7 @@ function parseHash() {
   const parts = path.split("/").filter(Boolean);
   if (parts[0] === "m" && parts[1]) return { page: "meeting", id: +parts[1], line: +params.get("line") || null, tab: params.get("tab") };
   if (parts[0] === "actions") return { page: "actions" };
+  if (parts[0] === "tasks") return { page: "tasks", id: +parts[1] || null };
   if (parts[0] === "mind") return { page: "mind" };
   if (parts[0] === "search") return { page: "search", q: params.get("q") || "" };
   if (parts[0] === "kb") return { page: "kb", tab: params.get("tab"), source: +params.get("source") || null, meeting: +params.get("meeting") || null, area: params.get("area") || "" };
@@ -142,6 +143,7 @@ const I = {
   brain: "M8 8m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M8 6V2M8 10v4M6.3 7L3 5M9.7 9L13 11M6.3 9L3 11M9.7 7L13 5",
   book: "M3 2.5h7.5a2 2 0 0 1 2 2v9H5a2 2 0 0 1-2-2zM3 11.5a2 2 0 0 1 2-2h7.5",
   trash: "M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 6.5v4.5M9.2 6.5v4.5",
+  spark: "M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3M3.4 3.4l2.1 2.1M10.5 10.5l2.1 2.1M3.4 12.6l2.1-2.1M10.5 5.5l2.1-2.1",
 };
 const Icon = ({ name, size = 16 }) => html`<svg width=${size} height=${size} viewBox="0 0 16 16" fill="none"
   stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=${I[name]} /></svg>`;
@@ -226,7 +228,7 @@ function TopBar({ route, status, onMenu, searchRef, setStatus }) {
 }
 
 // ====================================================================== sidebar
-function Sidebar({ meetings, route, open, openCount, onPick }) {
+function Sidebar({ meetings, route, open, openCount, taskCount, onPick }) {
   const groups = useMemo(() => {
     const out = [];
     for (const m of meetings || []) {
@@ -244,6 +246,8 @@ function Sidebar({ meetings, route, open, openCount, onPick }) {
         class=${route.page === "meeting" || route.page === "home" ? "on" : ""} onClick=${onPick}><${Icon} name="list" />Meetings</a>
       <a href="#/actions" class=${route.page === "actions" ? "on" : ""} onClick=${onPick}><${Icon} name="check" />Actions
         ${openCount != null && html`<span class="count">${openCount}</span>`}</a>
+      <a href="#/tasks" class=${route.page === "tasks" ? "on" : ""} onClick=${onPick}><${Icon} name="spark" />Tasks
+        ${taskCount > 0 && html`<span class="count">${taskCount}</span>`}</a>
       <a href="#/mind" class=${route.page === "mind" ? "on" : ""} onClick=${onPick}><${Icon} name="brain" />Mind map</a>
       <a href="#/kb" class=${route.page === "kb" ? "on" : ""} onClick=${onPick}><${Icon} name="book" />Knowledge</a>
     </nav>
@@ -601,6 +605,10 @@ function ActionsPage({ onCount }) {
     try { await api(`/api/actions/${a.id}`, { method: "POST", body: { status: next } }); onCount(); }
     catch (e) { showToast(e.message); }
   };
+  const assign = async (a) => {
+    try { const t = await api(`/api/actions/${a.id}/assign`, { method: "POST" }); onCount(); go(`#/tasks/${t.id}`); }
+    catch (e) { showToast(e.message); }
+  };
   useEffect(() => { document.title = "Action items · Bananas"; }, []);
   return html`<div class="scroll"><div class="page">
     <h1>Action items</h1>
@@ -620,8 +628,162 @@ function ActionsPage({ onCount }) {
         <input type="checkbox" class="check" checked=${a.status === "done"} onChange=${() => toggle(a)} aria-label=${`Mark "${a.task}" done`} />
         <div class="grow"><div class="task">${a.task}</div>
           <div class="sub">${a.due && a.due !== "no date" ? `Due ${a.due} · ` : ""}<a href=${`#/m/${a.meeting_id}`}>${a.title || "Meeting"}, ${fmtDay(a.started_at)}</a></div></div>
+        ${a.status === "open" && !isBot(a.owner) && html`<button class="btn sm ghost" title="Bananas researches or drafts it now, with web search"
+          onClick=${() => assign(a)}>Give to Bananas</button>`}
       </div>`)}</div>
     </div>`)}
+  </div></div>`;
+}
+
+// ====================================================================== tasks page
+// A small, safe Markdown view for reports: headings, lists, bold, links. Builds elements, never HTML strings.
+function inlineMd(text) {
+  const out = [];
+  const re = /\*\*([^*]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s)]+)/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    if (m[1]) out.push(html`<strong>${m[1]}</strong>`);
+    else out.push(html`<a href=${m[3] || m[4]} target="_blank" rel="noopener noreferrer">${m[2] || m[4]}</a>`);
+    last = re.lastIndex;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+function Markdown({ text }) {
+  const blocks = [];
+  let list = null;
+  const flush = () => { if (list) { blocks.push(list.ordered ? html`<ol>${list.items}</ol>` : html`<ul>${list.items}</ul>`); list = null; } };
+  for (const raw of (text || "").split("\n")) {
+    const line = raw.trimEnd();
+    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    const li = line.match(/^\s*(?:([-*])|(\d+)[.)])\s+(.*)$/);
+    if (h) { flush(); blocks.push(html`<h4>${inlineMd(h[2])}</h4>`); }
+    else if (li) {
+      const ordered = !!li[2];
+      if (list && list.ordered !== ordered) flush();
+      if (!list) list = { ordered, items: [] };
+      list.items.push(html`<li>${inlineMd(li[3])}</li>`);
+    } else if (!line.trim()) flush();
+    else { flush(); blocks.push(html`<p>${inlineMd(line)}</p>`); }
+  }
+  flush();
+  return html`<div class="md">${blocks}</div>`;
+}
+
+const TASK_STATUS = {
+  queued: ["Waiting", "warn"], held: ["Press Run", "tag"], running: ["Working", "warn pulse"], done: ["Done", "good"],
+  partial: ["Partly done", "warn"], needs_person: ["Needs a person", "bad"], failed: ["Failed", "bad"], cancelled: ["Cancelled", "tag"],
+};
+
+function TaskFacts({ t, areas, onChange }) {
+  const [facts, setFacts] = useState((t.review?.proposed || []).map((f) => ({ ...f, keep: true })));
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setFacts((t.review?.proposed || []).map((f) => ({ ...f, keep: true }))); }, [t.id, t.review?.status]);
+  if (!t.review) return null;
+  if (t.review.status !== "review") return html`<p class="muted">${t.review.kept ? `${t.review.kept} fact${t.review.kept === 1 ? "" : "s"} from this task ${t.review.kept === 1 ? "is" : "are"} in the` : "No facts from this task went into the"} <a href=${`#/kb?source=${t.source_id}`}>knowledge base</a>.</p>`;
+  const set = (n, patch) => setFacts((fs) => fs.map((f, i) => (i === n ? { ...f, ...patch } : f)));
+  const kept = facts.filter((f) => f.keep && f.fact.trim());
+  const save = async (list) => {
+    setBusy(true);
+    try { const r = await api(`/api/kb/sources/${t.source_id}/accept`, { method: "POST", body: { facts: list } }); showToast(r.added ? `Bananas will remember ${r.added} fact${r.added === 1 ? "" : "s"}` : "Nothing was saved"); onChange(); }
+    catch (e) { showToast(e.message); }
+    setBusy(false);
+  };
+  return html`<div class="card task-facts">
+    <h3>Facts Bananas suggests remembering</h3>
+    <p class="muted" style="margin-bottom:10px">Nothing is saved until you choose. Untick what you don't want, or fix the wording.</p>
+    <div class="kb-proposed">${facts.map((f, n) => html`<div class=${`kb-prop ${f.keep ? "" : "off"}`}>
+      <input type="checkbox" class="check" checked=${f.keep} onChange=${() => set(n, { keep: !f.keep })} aria-label="Keep this fact" />
+      <textarea class="ta" rows=${Math.max(1, Math.ceil(f.fact.length / 95))} value=${f.fact} onInput=${(e) => set(n, { fact: e.target.value })} aria-label="Fact"></textarea>
+      <${AreaSelect} value=${f.area || ""} onChange=${(v) => set(n, { area: v })} areas=${areas} />
+    </div>`)}</div>
+    <div class="kb-tools" style="margin-top:12px"><span class="grow"></span>
+      <button class="btn" disabled=${busy} onClick=${() => save([])}>Drop all</button>
+      <button class="btn primary" disabled=${busy || !kept.length} onClick=${() => save(kept)}>Keep ${kept.length} fact${kept.length === 1 ? "" : "s"}</button></div>
+  </div>`;
+}
+
+function TaskDetail({ t, areas, onChange }) {
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const act = async (action, msg) => {
+    if (action === "delete" && !confirm) { setConfirm(true); setTimeout(() => setConfirm(false), 4000); return; }
+    setBusy(true);
+    try { await api(`/api/tasks/${t.id}/${action}`, { method: "POST" }); showToast(msg); onChange(action === "delete"); }
+    catch (e) { showToast(e.message); }
+    setBusy(false);
+  };
+  const [label, cls] = TASK_STATUS[t.status] || [t.status, "tag"];
+  const mins = minutesBetween(t.started_at, t.finished_at);
+  return html`<div class="task-detail">
+    <div class="task-head">
+      <span class=${`chip ${cls}`}>${label}</span>
+      <span class="muted">${[t.asked_by && `Asked by ${t.asked_by}`, t.meeting_id && html`<a href=${`#/m/${t.meeting_id}`}>${t.meeting_title || "Meeting"}${t.meeting_at ? `, ${fmtDay(t.meeting_at)}` : ""}</a>`,
+        t.finished_at && `finished ${fmtDay(t.finished_at)} ${fmtTime(t.finished_at)}`, mins != null && t.finished_at && `took ${fmtDuration(mins)}`]
+        .filter(Boolean).map((p, n) => html`${n ? " · " : ""}${p}`)}</span>
+      <span class="grow"></span>
+      ${["held", "partial", "failed", "cancelled", "needs_person", "done"].includes(t.status) && html`<button class="btn sm" disabled=${busy} title="Uses your Claude plan"
+        onClick=${() => act("run", "Queued. Bananas starts as soon as it can.")}>${t.status === "held" ? "Run" : "Run again"}</button>`}
+      ${["queued", "running"].includes(t.status) && html`<button class="btn sm" disabled=${busy} onClick=${() => act("cancel", "Cancelled")}>Cancel</button>`}
+      <button class=${`btn sm ${confirm ? "danger" : "ghost"}`} disabled=${busy} onClick=${() => act("delete", "Task deleted")}>${confirm ? "Delete task?" : "Delete"}</button>
+    </div>
+    ${t.note && html`<p class=${t.status === "failed" || t.status === "needs_person" ? "kb-err" : "muted"}>${t.note}</p>`}
+    ${t.summary && html`<div class="card task-summary"><h3>Answer</h3><${Markdown} text=${t.summary} /></div>`}
+    ${t.report && t.report !== t.summary && html`<div class="card"><h3>Full report</h3><${Markdown} text=${t.report} /></div>`}
+    ${t.sources?.length > 0 && html`<div class="card"><h3>Sources <span class="n">${t.sources.length}</span></h3>
+      <ol class="task-sources">${t.sources.map((s) => html`<li><a href=${s.url} target="_blank" rel="noopener noreferrer">${s.title || s.url}</a>
+        <span class="muted"> ${(() => { try { return new URL(s.url).hostname; } catch { return ""; } })()}</span></li>`)}</ol></div>`}
+    <${TaskFacts} t=${t} areas=${areas} onChange=${() => onChange(false)} />
+    ${(t.input_tokens > 0 || t.utilization != null) && html`<p class="muted small">Used ${Math.round((t.input_tokens + t.output_tokens) / 1000)}k tokens${t.utilization != null ? `; your 5-hour Claude window was at ${Math.round(t.utilization * 100)}% afterwards` : ""}.</p>`}
+  </div>`;
+}
+
+function TasksPage({ id, onCount }) {
+  const areas = useAreas();
+  const [data, setData] = useState(null);
+  const [tick, setTick] = useState(0);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const live = data?.tasks.some((t) => ["queued", "running"].includes(t.status));
+  usePoll(async (alive) => { const r = await api("/api/tasks"); if (alive()) setData(r); }, live ? 4000 : 15000, [tick, live]);
+  useEffect(() => { document.title = "Tasks · Bananas"; }, []);
+  const refresh = (deleted) => { setTick((x) => x + 1); onCount(); if (deleted) go("#/tasks"); };
+  const add = async () => {
+    setBusy(true);
+    try { const t = await api("/api/tasks", { method: "POST", body: { task: text } }); setText(""); refresh(); go(`#/tasks/${t.id}`); }
+    catch (e) { showToast(e.message); }
+    setBusy(false);
+  };
+  const open = data?.tasks.find((t) => t.id === id);
+  const lim = data?.limits;
+  return html`<div class="scroll"><div class="page">
+    <h1>Tasks</h1>
+    <p class="lead">What Bananas works on after your calls: anything the team asked it to look into. It uses what it knows plus web search, and reports back here and in Discord. Facts it finds wait for you before they're remembered.</p>
+    ${lim && html`<p class="muted small">Limits: ${lim.per_meeting} task${lim.per_meeting === 1 ? "" : "s"} start on their own per meeting, ${lim.turns} steps and ${lim.minutes} minutes each, none while a call is on or once ${lim.usage}% of your 5-hour Claude limit is used.${lim.auto_run ? "" : " Tasks wait for you to press Run."} Change them in config.toml under [tasks].</p>`}
+    ${data?.waiting && data.tasks.some((t) => t.status === "queued") && html`<p><span class="chip warn">${data.waiting}</span></p>`}
+    <div class="card task-add">
+      <div class="kb-tools"><input class="inp grow" type="text" placeholder="Give Bananas a task, e.g. Compare the top 3 AI video editors for agencies" value=${text}
+        onInput=${(e) => setText(e.target.value)} onKeyDown=${(e) => e.key === "Enter" && text.trim().length >= 8 && !busy && add()} aria-label="New task" />
+        <button class="btn primary" disabled=${busy || text.trim().length < 8 || !data?.limits} title=${data?.limits ? "Uses your Claude plan" : "Start Bananas to run tasks"} onClick=${add}>Start</button></div>
+    </div>
+    ${!data && html`<div class="skeleton"></div><div class="skeleton" style="width:70%"></div>`}
+    ${data && !data.tasks.length && html`<div class="empty"><h2>No tasks yet</h2>
+      <p>In a call, say <code>Bananas, after the call, look into …</code>. The minutes turn it into a task and Bananas starts on it once the call ends.</p></div>`}
+    ${data?.tasks.length > 0 && html`<div class="rows task-list">${data.tasks.map((t) => {
+      const [label, cls] = TASK_STATUS[t.status] || [t.status, "tag"];
+      const on = t.id === id;
+      return html`<div class=${`task-row ${on ? "on" : ""}`}>
+        <a class="rowi task-link" href=${on ? "#/tasks" : `#/tasks/${t.id}`} aria-expanded=${on}>
+          <div class="grow"><div class="task">${t.task}</div>
+            <div class="sub">${[t.asked_by, t.meeting_title && `${t.meeting_title}${t.meeting_at ? `, ${fmtDay(t.meeting_at)}` : ""}`, !t.meeting_id && fmtDay(t.created_at)].filter(Boolean).join(" · ")}</div></div>
+          ${t.review?.status === "review" && html`<span class="chip">Facts to review</span>`}
+          <span class=${`chip ${cls}`}>${label}</span>
+        </a>
+        ${on && html`<${TaskDetail} t=${t} areas=${areas} onChange=${refresh} />`}
+      </div>`;
+    })}</div>`}
+    ${id && data && !open && html`<p class="muted">That task was deleted.</p>`}
   </div></div>`;
 }
 
@@ -797,7 +959,7 @@ const KB_KIND = {
   fact: "Fact", decision: "Decision", action: "Action item", question: "Open question",
   summary: "Meeting summary", chunk: "Excerpt",
 };
-const ORIGIN = { meeting: "From meetings", document: "From documents", you: "Added by you" };
+const ORIGIN = { meeting: "From meetings", document: "From documents", task: "From Bananas' tasks", you: "Added by you" };
 
 function useAreas() {
   const [areas, setAreas] = useState({});
@@ -1010,7 +1172,7 @@ function SourceCard({ s, areas, onChange }) {
     <div class="kb-src-head">
       <${Icon} name="file" />
       <div class="grow"><div class="t">${s.url ? html`<a href=${s.url} target="_blank" rel="noopener noreferrer">${s.title}</a>` : s.title}</div>
-        <div class="sub">${s.kind === "link" ? "Link" : s.kind === "file" ? "File" : "Pasted text"} · added ${fmtDay(s.added_at)}
+        <div class="sub">${s.kind === "link" ? "Link" : s.kind === "file" ? "File" : s.kind === "task" ? "Bananas' task" : "Pasted text"} · added ${fmtDay(s.added_at)}
           ${s.chars ? ` · ${Math.round(s.chars / 1000)}k characters` : ""}${s.status === "done" ? ` · ${s.facts} facts, ${s.chunks} excerpts` : ""}</div></div>
       ${s.status === "reading" && html`<span class="chip warn pulse">Reading…</span>`}
       ${s.status === "review" && html`<span class="chip">Review</span>`}
@@ -1171,15 +1333,18 @@ function App() {
   const [meetings, setMeetings] = useState(null);
   const [status, setStatus] = useState(null);
   const [openCount, setOpenCount] = useState(null);
+  const [taskCount, setTaskCount] = useState(0);
   const [drawer, setDrawer] = useState(false);
   const [tick, setTick] = useState(0);
   const searchRef = useRef();
   const refresh = useCallback(() => setTick((t) => t + 1), []);
 
   usePoll(async (alive) => {
-    const [ms, st, acts] = await Promise.all([api("/api/meetings"), api("/api/status"), api("/api/actions?status=open")]);
+    const [ms, st, acts, tk] = await Promise.all([api("/api/meetings"), api("/api/status"), api("/api/actions?status=open"),
+      api("/api/tasks").catch(() => null)]);
     if (!alive()) return;
     setMeetings(ms); setStatus(st); setOpenCount(acts.length);
+    if (tk) setTaskCount(tk.tasks.filter((t) => ["queued", "held", "running"].includes(t.status) || t.review?.status === "review").length);
   }, status?.live ? 4000 : 15000, [tick, !!status?.live]);
 
   // Home: open the newest meeting.
@@ -1204,6 +1369,7 @@ function App() {
 
   let main;
   if (route.page === "actions") main = html`<${ActionsPage} onCount=${refresh} />`;
+  else if (route.page === "tasks") main = html`<${TasksPage} id=${route.id} onCount=${refresh} />`;
   else if (route.page === "mind") main = html`<${MindPage} />`;
   else if (route.page === "kb") main = html`<${KnowledgePage} key=${`${route.source}-${route.meeting}`} route=${route} />`;
   else if (route.page === "search") main = html`<${SearchPage} q=${route.q} />`;
@@ -1214,7 +1380,7 @@ function App() {
   return html`<div class="app">
     <${TopBar} route=${route} status=${status} setStatus=${setStatus} searchRef=${searchRef} onMenu=${() => setDrawer(!drawer)} />
     <div class="body">
-      <${Sidebar} meetings=${meetings} route=${route} open=${drawer} openCount=${openCount} onPick=${() => setDrawer(false)} />
+      <${Sidebar} meetings=${meetings} route=${route} open=${drawer} openCount=${openCount} taskCount=${taskCount} onPick=${() => setDrawer(false)} />
       <div class=${`scrim ${drawer ? "open" : ""}`} onClick=${() => setDrawer(false)}></div>
       <main class="main">${main}</main>
     </div>

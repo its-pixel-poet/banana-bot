@@ -28,6 +28,7 @@ more, use the `bananas` MCP tools:
 - `get_memory` — recent decisions, open questions and open action items
 - `list_action_items` — action items by status
 - `get_transcript` — what has been said in the current meeting
+- `save_task_report` — only when doing a task after a call: your report, sources and suggested facts
 If something isn't in the knowledge base, you don't know it: say so rather than guessing.
 Never write meeting notes, transcripts or decisions into files in this folder.
 
@@ -37,6 +38,7 @@ something new; the app picks it up at the next meeting.
 - `onboarding-interview` — first meeting: grill the team to build the company brief
 - `meeting-insights` — process a meeting transcript into insights, decisions and actions
 - `ask-bananas` — answer a live question during a meeting
+- `do-task` — after a call, carry out a task the team gave Bananas (research, compare, draft)
 - `update-brief` — fold new facts into the company brief
 
 ## Rules

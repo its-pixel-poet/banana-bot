@@ -13,6 +13,9 @@ when the call ends: summary, decisions, action items and open questions.
   into a knowledge base in one local database on your PC (`data/bananas.db`). Bananas answers from
   that knowledge, not from old transcripts. You can edit or delete anything in it, block words it
   should forget, and add documents, links and notes.
+- **Does the homework after the call.** "Bananas, after the call, compare the top three AI video
+  editors" becomes a task. Once the call ends, Bananas works on it with what it knows plus web
+  search, and posts a short answer with sources. Facts it finds wait for your OK before it remembers them.
 - **Editable personality.** Who Bananas is, what it knows and how it talks are plain Markdown files.
   Add skills by dropping a folder in.
 
@@ -34,8 +37,33 @@ your 5-hour usage window each meeting used.
    - "**Bananas**, share your view." (its honest take on the discussion so far)
    - "**Bananas**, stop." (stops talking)
    - Just "Bananas" on its own, then your question in the next breath, works too.
-4. Or type: `/bananas ask`, `/bananas view`, `/bananas stop`, `/bananas actions` (open action items).
+   - "**Bananas**, after the call, look into YouTube Shorts ad rates in India." (a task for later:
+     no live answer, Bananas just says it's noted)
+4. Or type: `/bananas ask`, `/bananas view`, `/bananas stop`, `/bananas actions` (open action items),
+   `/bananas tasks` (what Bananas is working on).
 5. `/bananas leave`, or everyone leaving, ends the meeting. The minutes are posted shortly after.
+
+## Tasks after the call
+
+Anything the team gives Bananas to do ("Bananas, after the call, ...", "let's have Bananas compare
+those", or "I'll check that after the call" from Bananas itself) is recorded in the minutes as an
+action item for Bananas. When the minutes are saved, each one becomes a task:
+
+- It runs in its own Claude Code session from your `brain\` folder, so it has the same persona,
+  company brief and skills, plus the knowledge base and **web search**. It can't run commands, read
+  or write files, or open links to your PC or local network.
+- The answer, the sources it opened and up to five suggested facts appear on the dashboard's
+  **Tasks** page, and a short summary goes to Discord. Suggested facts are only remembered if you
+  press **Keep**.
+- It can research, compare, analyse and draft. Anything that needs a person (sending, calling,
+  paying) is marked "Needs a person" with the reason.
+- **Your Claude plan comes first.** By default the first 3 tasks of a meeting start on their own
+  (the rest wait for you to press Run), each one stops after 20 steps or 10 minutes and keeps what it
+  found, and no task starts during a call or once 60% of your 5-hour limit is used: they wait for the
+  reset. Change all of it under `[tasks]` in `config.toml`, or set `auto_run = false` to start each
+  task yourself.
+- You can also give Bananas a task on the Tasks page, or hand it any open action item with
+  **Give to Bananas**.
 
 If you hit your Claude usage limit, Bananas keeps transcribing and writes the minutes when the limit
 resets (or run `/bananas minutes`).
@@ -88,7 +116,10 @@ by Bananas itself, reads the same local database, and only this PC can open it.
   hide or show speakers, and click a decision's quote to jump to where it was said. Live meetings
   update as people talk.
 - **Search:** every word you type has to appear in the line; it covers transcripts and notes.
-- **Action items:** everything still open across all meetings, by owner. Tick items off when done.
+- **Action items:** everything still open across all meetings, by owner. Tick items off when done,
+  or hand one to Bananas.
+- **Tasks:** what Bananas is working on after your calls, each with its answer, sources and the
+  facts it suggests remembering (Keep or Drop). Run, re-run, cancel or delete tasks here.
 - **Knowledge:** everything Bananas remembers, by type, area and where it came from. Edit or
   delete any fact (deleted facts never come back, not even from old transcripts), add a fact by
   hand, or add a PDF, Word file, link or pasted text: Bananas picks out the key facts for you to
@@ -114,6 +145,7 @@ the port, or stop it opening the browser under `[dashboard]` in `config.toml`.
 | Knowledge base (facts, document text, search vectors) | `data\bananas.db` (SQLite). Vectors are made by Ollama on this PC | Never |
 | Documents and links you add | Read on this PC. Only redacted text goes to Claude Code to pick out the facts | Yes, redacted, to Anthropic |
 | Redacted text of the meeting | Sent to Claude Code when you ask a question and for the minutes | Yes, to Anthropic, under your Claude account |
+| Tasks after the call | The redacted task and meeting context go to Claude Code. Its web searches are about the topic only and go through Anthropic's search; pages are opened by Claude Code on this PC. Reports are stored in `data\bananas.db` | The redacted task and search terms, yes |
 | Transcript lines, answers and minutes | Posted in your Discord text channel | Yes, to your Discord server |
 | Your company brief and persona | `brain\` | Only as part of what Claude Code reads |
 | The dashboard | Served from this PC on `127.0.0.1` only; other devices and web pages can't reach it | Never |

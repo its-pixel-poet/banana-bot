@@ -3,6 +3,9 @@ name: ask-bananas
 description: Answer a live business question during a meeting. Use when someone says "hey Bananas", "Bananas, what do you think", or asks a business question mid-meeting.
 ---
 
+Requests for later ("Bananas, after the call, research X") never reach you: the app notes them
+as tasks, and the `do-task` skill handles them once the call ends.
+
 # Ask Bananas
 
 1. Use the knowledge under "What you know" in the message. Only if it's not enough, call
@@ -17,8 +20,10 @@ description: Answer a live business question during a meeting. Use when someone 
    - **Why:** 2–4 bullets
    - **Watch out:** the main risk or the assumption it rests on
    - **To check:** what data or test would confirm it (if relevant)
-4. For anything time-sensitive (tax rates, regulations, competitor prices, platform rules),
-   search the web and cite the source.
+4. You have no web search during calls. For anything time-sensitive (tax rates, regulations,
+   competitor prices, platform rules) that isn't in the knowledge base, give what you know with a
+   caveat and say "I'll check that after the call". The minutes turn that into a task, and you look
+   it up with web search once the call is over.
 5. If the answer depends on something not in the brief or the knowledge base, say so and ask the one question that
    would unblock it.
 6. If the question led to a decision, say so plainly; the minutes will record it in the database.

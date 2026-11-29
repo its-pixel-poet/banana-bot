@@ -16,7 +16,7 @@ import asyncio
 import logging
 import sys
 
-from .config import ensure_brain, load_settings
+from .config import add_missing_skills, ensure_brain, load_settings
 
 
 def _setup_logging(settings, verbose: bool) -> None:
@@ -155,6 +155,9 @@ def main() -> None:
     if ensure_brain(settings):
         print(f"Created your private brain folder at {settings.brain_dir} from brain-template. "
               "Edit agent/identity.md and context/company-brief.md to describe your company.")
+    else:
+        for name in add_missing_skills(settings):
+            print(f"Added the new '{name}' skill to your brain folder ({settings.brain_dir}).")
     _setup_logging(settings, args.verbose)
     cmd = args.cmd or "run"
     try:

@@ -17,6 +17,7 @@ from starlette.staticfiles import StaticFiles
 
 from ..areas import area_names
 from ..redact import PLACEHOLDER_RE
+from ..tasks import task_row, task_rows
 from . import STATIC_DIR
 from .export import meeting_markdown, slug_filename
 from .mindmap import build_mindmap
@@ -515,6 +516,75 @@ def build_app(store: Store, port: int, bot: Any = None, brain_dir: Path | None =
         ok = kb.remove_forget(int(request.path_params["term_id"]))
         return JSONResponse({"ok": ok}) if ok else bad("No such term", 404)
 
+    # ------------------------------------------------------------------ tasks
+    def tasks_obj():
+        return getattr(bot, "tasks", None) if bot else None
+
+    def need_tasks() -> JSONResponse | None:
+        return None if tasks_obj() else bad("Start Bananas (start.bat) to run tasks", 409)
+
+    def task_out(t: dict) -> dict:
+        out = {k: t.get(k) for k in ("id", "meeting_id", "action_item_id", "task", "asked_by", "status", "note",
+                                     "created_at", "started_at", "finished_at", "summary", "report", "sources",
+                                     "source_id", "input_tokens", "output_tokens", "utilization", "meeting_title",
+                                     "meeting_at")}
+        out["review"] = None
+        if t.get("source_id") and kb:
+            src = kb.source(int(t["source_id"]))
+            if src:
+                out["review"] = {"status": src["status"], "proposed": src["proposed"],
+                                 "kept": kb.items(source_id=int(t["source_id"]), limit=50)["total"]}
+        return out
+
+    def tasks_list(request: Request) -> JSONResponse:
+        t = tasks_obj()
+        settings = getattr(bot, "s", None)
+        return JSONResponse({
+            "tasks": [task_out(r) for r in task_rows(store)],
+            "running": bool(t and t.active),
+            "waiting": (t.wait_reason() or [None])[0] if t else "Bananas isn't running, so tasks won't start.",
+            "limits": {"per_meeting": settings.task_max_per_meeting, "turns": settings.task_max_turns,
+                       "minutes": settings.task_max_minutes, "usage": settings.task_max_usage,
+                       "auto_run": settings.tasks_auto_run, "enabled": settings.tasks_enabled} if settings else None,
+        })
+
+    def task_get(request: Request) -> JSONResponse:
+        t = task_row(store, int(request.path_params["task_id"]))
+        return JSONResponse(task_out(t)) if t else bad("No such task", 404)
+
+    async def task_add(request: Request) -> JSONResponse:
+        if (err := need_tasks()):
+            return err
+        text = str((await body(request)).get("task") or "").strip()
+        if len(text) < 8 or len(text) > 2000:
+            return bad("Describe the task in a sentence (up to 2,000 characters)")
+        tid = tasks_obj().add(text, asked_by="you (dashboard)")
+        tasks_obj().run_now(tid)
+        return JSONResponse(task_out(task_row(store, tid)))
+
+    async def task_assign(request: Request) -> JSONResponse:
+        if (err := need_tasks()):
+            return err
+        try:
+            tid = tasks_obj().assign(int(request.path_params["item_id"]))
+        except ValueError as exc:
+            return bad(str(exc), 409)
+        return JSONResponse(task_out(task_row(store, tid)))
+
+    async def task_action(request: Request) -> JSONResponse:
+        if (err := need_tasks()):
+            return err
+        tid, action = int(request.path_params["task_id"]), request.path_params["action"]
+        t = tasks_obj()
+        ok = {"run": t.run_now, "cancel": t.cancel, "delete": t.delete}[action](tid) \
+            if action in ("run", "cancel", "delete") else None
+        if ok is None:
+            return bad("Unknown action", 404)
+        if not ok:
+            return bad("That can't be done to this task now", 409)
+        row = task_row(store, tid)
+        return JSONResponse(task_out(row) if row else {"deleted": True})
+
     def index(request: Request) -> Response:
         return Response((STATIC_DIR / "index.html").read_bytes(), media_type="text/html; charset=utf-8",
                         headers={"cache-control": "no-cache"})
@@ -547,6 +617,11 @@ def build_app(store: Store, port: int, bot: Any = None, brain_dir: Path | None =
         Route("/api/kb/forget", kb_forget_add, methods=["POST"]),
         Route("/api/kb/forget/{term_id:int}/delete", kb_forget_remove, methods=["POST"]),
         Route("/api/kb/{item_id:int}", kb_edit, methods=["POST"]),
+        Route("/api/tasks", tasks_list),
+        Route("/api/tasks", task_add, methods=["POST"]),
+        Route("/api/tasks/{task_id:int}", task_get),
+        Route("/api/tasks/{task_id:int}/{action:str}", task_action, methods=["POST"]),
+        Route("/api/actions/{item_id:int}/assign", task_assign, methods=["POST"]),
         Mount("/static", StaticFiles(directory=STATIC_DIR), name="static"),
     ]
     return LocalOnly(Starlette(routes=routes), port)

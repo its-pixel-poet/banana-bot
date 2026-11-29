@@ -78,6 +78,24 @@ doc_extract_chars = 40000
 # 20-minute parts afterwards.
 long_meeting_minutes = 45
 
+[tasks]
+# After a call, Bananas works on the action items the team gave it ("Bananas, after the call, look
+# into ..."). Each task gets its own Claude Code session with Bananas' knowledge, skills and web search
+# (no files, no shell), and the report shows up on the dashboard's Tasks page and in Discord. Facts it
+# finds wait for your review before they're remembered.
+enabled = true
+# Start tasks by themselves once the minutes are written. false = they wait for you to press Run.
+auto_run = true
+model = "sonnet"
+effort = "medium"
+# Protecting your Claude plan: tasks after the first max_per_meeting wait for you to press Run; each task
+# stops after max_turns steps or max_minutes minutes and keeps what it found; no task starts while a
+# call is running, or once max_usage percent of your 5-hour Claude limit is used (they wait for the reset).
+max_per_meeting = 3
+max_turns = 20
+max_minutes = 10
+max_usage = 60
+
 [mcp]
 # Local port for the MCP server that Claude Code uses to look things up. Localhost only.
 port = 8765
